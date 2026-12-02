@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: MIT */
+/*
+ * rsxkit — vertex program del dibujo 3D (draw3d.c): sirve a los fragment
+ * programs de la combinación lineal (rsxkit_lincomb*.fcg) y a los
+ * generados (fpgen.c).
+ *
+ * position: coordenadas homogéneas en el espacio lógico del destino
+ * (x/w, y/w en píxeles lógicos con la y hacia abajo; z/w en [0, 1]).
+ * space = (2/ancho, 2/alto, 0, 0) lo lleva al espacio de recorte.
+ *
+ * Términos X_j = k[3j] + k[3j+1]·C + k[3j+2]·C.aaaa con C el color del
+ * vértice, en TEXCOORD(j + 1); con niebla (fog.a = 1) el color se escala
+ * por (1 − C.a) y fog.rgb·C.a se suma a los términos que marca fogsel
+ * (uno por componente: fogsel[0] = X0..X3, fogsel[1] = X4..X6). El color
+ * del vértice sale tal cual en COLOR0 para los programas generados.
+ * Coordenadas de textura: uv_i = st · xf[i].xy + xf[i].zw.
+ * Con affine.x = 1 cada X_j va multiplicado por w: los fragment programs
+ * los leen sin corrección de perspectiva (la entrada llega dividida entre
+ * w) y así el RSX interpola X_j lineal en pantalla, como el sombreado del
+ * RDP de la N64 (rsxkit_affine_shade).
+ */
+float specular_power(float d, float ks, float power)
+{
+    d = saturate(d);
+    return d > 0.6172 ? (d * ks) / max(power * (1.0 - d) + d, 0.0001) : 0.0;
+}
+
+void main(float4 position : POSITION, float3 normal : NORMAL, float2 st : TEXCOORD0, float4 color : COLOR0,
+	uniform float4x4 mvp, uniform float4 xf[2], uniform float4 k[21], uniform float4 fog,
+	uniform float4 fogsel[2], uniform float4 affine,
+    uniform float3x3 normal_matrix,
+    uniform float4 map_eye, uniform float4x4 map_environment, uniform float4 map_rows[2],
+        uniform float4x4 model_view,
+        uniform float4 point_position, uniform float4 point_atten,
+        uniform float4 specular_params, uniform float4 eye_direction,
+        uniform float4 light_dir, uniform float4 light_params,
+        uniform float4 light_dir1, uniform float4 light_dir2, uniform float4 light_dir3,
+	out float4 oPosition : POSITION, out float4 oColor : COLOR0, out float4 oUV : TEXCOORD0,
+	out float4 oX0 : TEXCOORD1, out float4 oX1 : TEXCOORD2, out float4 oX2 : TEXCOORD3,
+	out float4 oX3 : TEXCOORD4, out float4 oX4 : TEXCOORD5, out float4 oX5 : TEXCOORD6,
+	out float4 oX6 : TEXCOORD7)
+{
+        oPosition = mul(mvp, position);
+        float3 transformed_normal = normalize(mul(normal_matrix, normal));
+    float diffuse = max(dot(transformed_normal, light_dir.xyz), 0.0);
+        diffuse += light_dir1.w * max(dot(transformed_normal, light_dir1.xyz), 0.0);
+        diffuse += light_dir2.w * max(dot(transformed_normal, light_dir2.xyz), 0.0);
+        diffuse += light_dir3.w * max(dot(transformed_normal, light_dir3.xyz), 0.0);
+        float3 view_pos = mul(model_view, position).xyz;
+        float3 point_vec = point_position.xyz - view_pos;
+        float point_dist = length(point_vec);
+        float3 point_dir = point_vec / max(point_dist, 0.0001);
+        float attenuation = saturate(1.0 - max(point_dist - point_atten.x, 0.0) * point_atten.y);
+        attenuation *= step(point_dist, point_atten.z);
+        attenuation = lerp(1.0, attenuation, point_atten.w);
+        diffuse += point_position.w * attenuation * max(dot(transformed_normal, point_dir), 0.0);
+        float3 half_vec = light_dir.xyz + eye_direction.xyz;
+        half_vec /= max(length(half_vec), 0.0001);
+        float specular = specular_power(dot(transformed_normal, half_vec), specular_params.x, specular_params.y) * step(0.0001, dot(transformed_normal, light_dir.xyz));
+        float3 reflected = 2.0 * dot(transformed_normal, point_dir) * transformed_normal - point_dir;
+        specular += point_position.w * attenuation * specular_power(dot(eye_direction.xyz, reflected), specular_params.x, specular_params.y) * step(0.0001, dot(transformed_normal, point_dir));
+        float intensity = saturate(light_params.x + light_params.y * diffuse + specular);
+        color.rgb *= lerp(1.0, intensity, light_params.z);
+	oColor = color;
+	if (map_eye.w > 0.5) {
+        float3 eye = map_eye.xyz;
+        if (map_eye.w < 1.5) eye -= position.xyz;
+        eye /= max(length(eye), 0.0001);
+        float3 n = normal / max(length(normal), 0.0001);
+        float3 r = reflect(eye, n);
+        float3 wr = mul(map_environment, float4(r, 0.0)).xyz;
+        wr /= max(length(wr), 0.0001);
+        st = float2(0.5 + atan2(wr.x, -wr.z) * 0.159154943091895,
+                    0.5 - wr.y * 0.5);
+    }
+    st = float2(dot(map_rows[0].xyz, float3(st, 1.0)),
+                dot(map_rows[1].xyz, float3(st, 1.0)));
+    oUV = float4(st * xf[0].xy + xf[0].zw, st * xf[1].xy + xf[1].zw);
+	float4 ca = color.aaaa;
+	/* Dethrace exponential-squared fog; preserve legacy vertex-alpha fog. */
+	float f = fog.a < 0.0 ? saturate(1.0 - exp(fog.a * view_pos.z * view_pos.z)) : fog.a * color.a;
+	float4 keep = float4(1.0 - f, 1.0 - f, 1.0 - f, 1.0);
+	float4 fa = float4(fog.rgb * f, 0.0);
+	float wm = 1.0 + affine.x * (oPosition.w - 1.0);
+	oX0 = ((k[0] + k[1] * color + k[2] * ca) * keep + fa * fogsel[0].x) * wm;
+	oX1 = ((k[3] + k[4] * color + k[5] * ca) * keep + fa * fogsel[0].y) * wm;
+	oX2 = ((k[6] + k[7] * color + k[8] * ca) * keep + fa * fogsel[0].z) * wm;
+	oX3 = ((k[9] + k[10] * color + k[11] * ca) * keep + fa * fogsel[0].w) * wm;
+	oX4 = ((k[12] + k[13] * color + k[14] * ca) * keep + fa * fogsel[1].x) * wm;
+	oX5 = ((k[15] + k[16] * color + k[17] * ca) * keep + fa * fogsel[1].y) * wm;
+	oX6 = ((k[18] + k[19] * color + k[20] * ca) * keep + fa * fogsel[1].z) * wm;
+}

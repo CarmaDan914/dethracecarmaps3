@@ -1,0 +1,11 @@
+add_subdirectory(softrend)
+add_subdirectory(pentprim)
+add_subdirectory(virtual_fb)
+
+if(NOT DETHRACE_PLATFORM_PS3)
+    add_subdirectory(glrend)
+    target_link_libraries(brender-full INTERFACE softrend pentprim virtual_fb glrend)
+else()
+    add_subdirectory(rsxrend)
+    target_link_libraries(brender-full INTERFACE softrend pentprim virtual_fb rsxrend)
+endif()
