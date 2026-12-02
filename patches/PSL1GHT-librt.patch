@@ -1,0 +1,551 @@
+diff --git a/ppu/librt/chmod.c b/ppu/librt/chmod.c
+index 09f5ba0..d9a6d95 100644
+--- a/ppu/librt/chmod.c
++++ b/ppu/librt/chmod.c
+@@ -8,6 +8,8 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++extern char* __full_path(const char*, char*);
+ 
+ int
+ _DEFUN(__librt_chmod_r,(r,path,mode),
+@@ -15,5 +17,9 @@ _DEFUN(__librt_chmod_r,(r,path,mode),
+ 	   const char *path _AND
+ 	   mode_t mode)
+ {
+-	return lv2errno_r(r,sysLv2FsChmod(path,mode));
++	char resolved_path[PATH_MAX + 1];
++    if (!path || !*path) { r->_errno = path ? ENOENT : EFAULT; return -1; }
++    if (!__full_path(path, resolved_path)) { r->_errno = ENAMETOOLONG; return -1; }
++    path = resolved_path;
++    return lv2errno_r(r,sysLv2FsChmod(path,mode));
+ }
+diff --git a/ppu/librt/dirent.c b/ppu/librt/dirent.c
+index 27bfb03..078cc9e 100644
+--- a/ppu/librt/dirent.c
++++ b/ppu/librt/dirent.c
+@@ -9,6 +9,9 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++
++extern char* __full_path(const char*, char*);
+ 
+ static void convertLv2Dirent(struct dirent *result,sysFSDirent *source,DIR *dirp)
+ {
+@@ -43,7 +46,17 @@ _DEFUN(__librt_opendir_r,(r,path),
+ 	   struct _reent *r _AND
+ 	   const char *path)
+ {
+-	s32 fd,ret;
++	char resolved[PATH_MAX + 1];
++    if (!path || !*path) {
++        r->_errno = path ? ENOENT : EFAULT;
++        return NULL;
++    }
++    if (!__full_path(path, resolved)) {
++        r->_errno = ENAMETOOLONG;
++        return NULL;
++    }
++    path = resolved;
++    s32 fd,ret;
+ 	DIR *dirp = (DIR*)malloc(sizeof(DIR));
+ 	struct dirent *buffer = (struct dirent*)malloc(sizeof(struct dirent));
+ 
+diff --git a/ppu/librt/fstat.c b/ppu/librt/fstat.c
+index e59f50a..194d7d1 100644
+--- a/ppu/librt/fstat.c
++++ b/ppu/librt/fstat.c
+@@ -8,6 +8,9 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++
++extern char* __full_path(const char*, char*);
+ 
+ static void convertLv2Stat(struct stat *dst,sysFSStat *src)
+ {
+@@ -62,7 +65,16 @@ _DEFUN(__librt_stat_r,(r,path,st),
+ 	s32 ret = 0;
+ 	sysFSStat stat;
+ 
+-	ret = sysLv2FsStat(path,&stat);
++	char resolved[PATH_MAX + 1];
++	if (!path || !*path) {
++		r->_errno = path ? ENOENT : EFAULT;
++		return -1;
++	}
++	if (!__full_path(path, resolved)) {
++		r->_errno = ENAMETOOLONG;
++		return -1;
++	}
++	ret = sysLv2FsStat(resolved,&stat);
+ 	if(!ret && st) convertLv2Stat(st,&stat);
+ 
+ 	return lv2errno_r(r,ret);
+@@ -77,7 +89,16 @@ _DEFUN(__librt_stat64_r,(r,path,st),
+ 	s32 ret = 0;
+ 	sysFSStat stat;
+ 
+-	ret = sysLv2FsStat(path,&stat);
++	char resolved[PATH_MAX + 1];
++	if (!path || !*path) {
++		r->_errno = path ? ENOENT : EFAULT;
++		return -1;
++	}
++	if (!__full_path(path, resolved)) {
++		r->_errno = ENAMETOOLONG;
++		return -1;
++	}
++	ret = sysLv2FsStat(resolved,&stat);
+ 	if(!ret && st) convertLv2Stat(st,&stat);
+ 
+ 	return lv2errno_r(r,ret);
+diff --git a/ppu/librt/globfile.c b/ppu/librt/globfile.c
+index f9cadfc..5467d04 100644
+--- a/ppu/librt/globfile.c
++++ b/ppu/librt/globfile.c
+@@ -18,152 +18,60 @@ static void __glob_file_init(void)
+     __cwd = strdup("/");
+ }
+ 
+-static char* deletePathFromPath(char *dirname, int path_count)
++static char* normalize_path(char *path)
+ {
+-    int i;
+-
+-    if (dirname == NULL)
+-        return NULL;
+-
+-    i = strlen(dirname);
+-    while (i >= 0) {
+-        if (dirname[i] == '/') {
+-            if (--path_count <= 0)
+-                break;
++    char *src = path;
++    char *dst = path;
++    while (*src) {
++        while (*src == 47) ++src;
++        if (!*src) break;
++        char *start = src;
++        while (*src && *src != 47) ++src;
++        size_t n = src - start;
++        if (n == 1 && start[0] == 46) continue;
++        if (n == 2 && start[0] == 46 && start[1] == 46) {
++            while (dst > path && dst[-1] != 47) --dst;
++            if (dst > path) --dst;
++            continue;
+         }
+-        i--;
++        *dst++ = 47;
++        memmove(dst, start, n);
++        dst += n;
+     }
+-
+-    if (i > 0)
+-        dirname[i + 1] = 0;
+-    else
+-        strcpy(dirname, "");
+-
+-    return dirname;
++    if (dst == path) *dst++ = 47;
++    *dst = 0;
++    return path;
+ }
+ 
+-static char* flattenDirectory(const char *dirname, const char *root)
++char* __full_path(const char *path, char *resolved_path)
+ {
+-    char *dir = NULL;
+-    int len, last_pos;
+-    int was_real_dir;
+-    char fpath[PATH_MAX + 1];
++    const char *cwd = __cwd ? __cwd : "/";
++    size_t len, base, sep;
+ 
+-    if (dirname == NULL)
++    if (!path || !resolved_path || !*path)
+         return NULL;
+ 
+-    strncat(fpath, dirname, PATH_MAX);
+-
+-    len = strlen(dirname);
+-    if (dirname[len - 1] != '/') {
+-        fpath[len++] = '/';
+-        fpath[len] = 0;
+-    }
+-
+-    last_pos = 0;
+-    was_real_dir = 0;
+-    while (1) {
+-        char *subdir;
+-        int pos = last_pos;
+-        while (pos < len && fpath[pos] != '/')
+-            pos++;
+-        if (pos >= len)
+-            break;
+-
+-        subdir = &fpath[last_pos];
+-
+-        if (subdir[0] == '.' && subdir[1] == '.' && subdir[2] == '/') {
+-            if (was_real_dir) {
+-                dir = deletePathFromPath(dir, 2);
+-                was_real_dir = (dir != NULL && strlen(dir) > 0);
+-            } else {
+-                int copy_len = (pos - last_pos + 1);
+-                dir = realloc(dir, (dir != NULL ? strlen(dir) : 0) + copy_len);
+-                strncat(dir, subdir, copy_len);
+-                was_real_dir = 0;
+-            }
+-        } else if (subdir[0] == '/') {
+-            dir = strdup(root);
+-        } else if (!(subdir[0] == '.' && subdir[1] == '/')) {
+-            int copy_len = (pos - last_pos + 1);
+-            dir = realloc(dir, (dir != NULL ? strlen(dir) : 0) + copy_len);
+-            strncat(dir, subdir, copy_len);
+-            was_real_dir = 1;
+-        }
+-
+-        fpath[pos] = 0;
+-        last_pos = pos + 1;
+-    }
+-
+-    return dir;
+-}
+-
+-static int resolve_path(char *path, char *result, char *pos)
+-{
+-    if (*path == '/') {
+-        *result = '/';
+-        pos = result + 1;
+-        ++path;
+-    }
+-
+-    *pos = 0;
+-    if (!*path)
+-        return 0;
+-
+-    while (1) {
+-        char *slash = *path ? strchr(path, '/') : NULL;
+-        if (slash)
+-            *slash = 0;
+-        
+-        if (!path[0] || (path[0] == '.' && (!path[1] || (path[1] == '.' && !path[2])))) {
+-            --pos;
+-            if (pos != result && path[0] && path[1])
+-                while (*--pos != '/');
+-        } else {
+-            strcpy(pos, path);
+-            pos = strchr(result, 0);
+-        }
+-
+-        if (slash) {
+-            *pos++ = '/';
+-            path = slash + 1;
+-        }
++    len = strlen(path);
+ 
+-        *pos = 0;
+-        if (!slash)
+-            break;
++    if (path[0] == 47) {
++        if (len > PATH_MAX)
++            return NULL;
++        memcpy(resolved_path, path, len + 1);
++        return normalize_path(resolved_path);
+     }
+ 
+-    return 0;
+-}
+-
+-// duplication here to 'realpath' intentionally
+-char* __full_path(const char *path, char *resolved_path)
+-{
+-    int res;
+-    char cwd[PATH_MAX + 1];
+-    char *path_copy;
+-
+-    if (!*path)
+-        return NULL;
+-
+-    strncat(cwd, __cwd, PATH_MAX);
++    base = strlen(cwd);
++    sep = base > 0 && cwd[base - 1] != 47;
+ 
+-    strcpy(resolved_path, "/");
+-    if (resolve_path(cwd, resolved_path, resolved_path))
++    if (base > PATH_MAX || len > PATH_MAX || base + sep + len > PATH_MAX)
+         return NULL;
+ 
+-    strcat(resolved_path, "/");
+-    path_copy = strdup(path);
+-    if (!path_copy)
+-        return NULL;
+-
+-    res = resolve_path(path_copy, resolved_path, strchr(resolved_path, 0));
+-    free(path_copy);
+-    if (res)
+-        return NULL;
++    memcpy(resolved_path, cwd, base);
++    if (sep)
++        resolved_path[base++] = 47;
+ 
+-    return resolved_path;
++    memcpy(resolved_path + base, path, len + 1);
++    return normalize_path(resolved_path);
+ }
+ 
+ int
+@@ -171,16 +79,29 @@ _DEFUN(__librt_chdir_r, (r,dirname),
+        struct _reent *r _AND
+        const char *dirname)
+ {
+-    char *dir = flattenDirectory(dirname, "/");
+-    s32 fd, res = sysLv2FsOpenDir(dir, &fd);
+-    if (res == 0) {
+-        __cwd = dir;
+-        sysLv2FsCloseDir(fd);
+-        return 0;
++    char path[PATH_MAX + 1];
++    char *dir;
++    s32 fd, res;
++    if (!dirname || !*dirname) {
++        r->_errno = dirname ? ENOENT : EFAULT;
++        return -1;
+     }
+-
+-    free(dir);
+-    return lv2errno_r(r, res);
++    if (!__full_path(dirname, path)) {
++        r->_errno = ENAMETOOLONG;
++        return -1;
++    }
++    res = sysLv2FsOpenDir(path, &fd);
++    if (res != 0)
++        return lv2errno_r(r, res);
++    sysLv2FsCloseDir(fd);
++    dir = strdup(path);
++    if (!dir) {
++        r->_errno = ENOMEM;
++        return -1;
++    }
++    free(__cwd);
++    __cwd = dir;
++    return 0;
+ }
+ 
+ char*
+diff --git a/ppu/librt/link.c b/ppu/librt/link.c
+index 44f30d9..ac98385 100644
+--- a/ppu/librt/link.c
++++ b/ppu/librt/link.c
+@@ -8,6 +8,8 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++extern char* __full_path(const char*, char*);
+ 
+ int
+ _DEFUN(__librt_link_r,(r,old,new),
+@@ -15,5 +17,13 @@ _DEFUN(__librt_link_r,(r,old,new),
+ 	   const char *old _AND
+ 	   const char *new)
+ {
+-	return lv2errno_r(r,sysLv2FsLink(old,new));
++	char resolved_old[PATH_MAX + 1];
++    if (!old || !*old) { r->_errno = old ? ENOENT : EFAULT; return -1; }
++    if (!__full_path(old, resolved_old)) { r->_errno = ENAMETOOLONG; return -1; }
++    old = resolved_old;
++    char resolved_new[PATH_MAX + 1];
++    if (!new || !*new) { r->_errno = new ? ENOENT : EFAULT; return -1; }
++    if (!__full_path(new, resolved_new)) { r->_errno = ENAMETOOLONG; return -1; }
++    new = resolved_new;
++    return lv2errno_r(r,sysLv2FsLink(old,new));
+ }
+diff --git a/ppu/librt/mkdir.c b/ppu/librt/mkdir.c
+index d815487..018f9fd 100644
+--- a/ppu/librt/mkdir.c
++++ b/ppu/librt/mkdir.c
+@@ -8,6 +8,8 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++extern char* __full_path(const char*, char*);
+ 
+ #define UMASK(mode)		((mode)&~g_umask)
+ 
+@@ -19,5 +21,9 @@ _DEFUN(__librt_mkdir_r,(r,path,mode),
+ 	   const char *path _AND
+ 	   mode_t mode)
+ {
+-	return lv2errno_r(r,sysLv2FsMkdir(path,UMASK(mode)));
++	char resolved_path[PATH_MAX + 1];
++    if (!path || !*path) { r->_errno = path ? ENOENT : EFAULT; return -1; }
++    if (!__full_path(path, resolved_path)) { r->_errno = ENAMETOOLONG; return -1; }
++    path = resolved_path;
++    return lv2errno_r(r,sysLv2FsMkdir(path,UMASK(mode)));
+ }
+diff --git a/ppu/librt/open.c b/ppu/librt/open.c
+index 1e73714..5d3c373 100644
+--- a/ppu/librt/open.c
++++ b/ppu/librt/open.c
+@@ -8,6 +8,9 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++
++extern char* __full_path(const char*, char*);
+ 
+ #define UMASK(mode)		((mode)&~g_umask)
+ 
+@@ -20,7 +23,17 @@ _DEFUN(__librt_open_r,(r,file,flags,mode),
+ 		   int flags _AND
+ 		   int mode)
+ {
+-	int fd = -1;
++	char resolved[PATH_MAX + 1];
++    if (!file || !*file) {
++        r->_errno = file ? ENOENT : EFAULT;
++        return -1;
++    }
++    if (!__full_path(file, resolved)) {
++        r->_errno = ENAMETOOLONG;
++        return -1;
++    }
++    file = resolved;
++    int fd = -1;
+ 
+ 	int oflag = flags&(O_ACCMODE|SYS_O_MSELF);
+ 	if(flags&O_CREAT)
+diff --git a/ppu/librt/rename.c b/ppu/librt/rename.c
+index ad86ad9..14c9427 100644
+--- a/ppu/librt/rename.c
++++ b/ppu/librt/rename.c
+@@ -8,6 +8,8 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++extern char* __full_path(const char*, char*);
+ 
+ int
+ _DEFUN(__librt_rename_r,(r,old,new),
+@@ -15,5 +17,13 @@ _DEFUN(__librt_rename_r,(r,old,new),
+ 	   const char *old _AND
+ 	   const char *new)
+ {
+-	return lv2errno_r(r,sysLv2FsRename(old,new));
++	char resolved_old[PATH_MAX + 1];
++    if (!old || !*old) { r->_errno = old ? ENOENT : EFAULT; return -1; }
++    if (!__full_path(old, resolved_old)) { r->_errno = ENAMETOOLONG; return -1; }
++    old = resolved_old;
++    char resolved_new[PATH_MAX + 1];
++    if (!new || !*new) { r->_errno = new ? ENOENT : EFAULT; return -1; }
++    if (!__full_path(new, resolved_new)) { r->_errno = ENAMETOOLONG; return -1; }
++    new = resolved_new;
++    return lv2errno_r(r,sysLv2FsRename(old,new));
+ }
+diff --git a/ppu/librt/rmdir.c b/ppu/librt/rmdir.c
+index ed55119..1c9308a 100644
+--- a/ppu/librt/rmdir.c
++++ b/ppu/librt/rmdir.c
+@@ -8,11 +8,17 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++extern char* __full_path(const char*, char*);
+ 
+ int
+ _DEFUN(__librt_rmdir_r,(r,dirname),
+ 	   struct _reent *r _AND
+ 	   const char *dirname)
+ {
+-	return lv2errno_r(r,sysLv2FsRmdir(dirname));
++	char resolved_dirname[PATH_MAX + 1];
++    if (!dirname || !*dirname) { r->_errno = dirname ? ENOENT : EFAULT; return -1; }
++    if (!__full_path(dirname, resolved_dirname)) { r->_errno = ENAMETOOLONG; return -1; }
++    dirname = resolved_dirname;
++    return lv2errno_r(r,sysLv2FsRmdir(dirname));
+ }
+diff --git a/ppu/librt/truncate.c b/ppu/librt/truncate.c
+index e0f0d66..f3f394f 100644
+--- a/ppu/librt/truncate.c
++++ b/ppu/librt/truncate.c
+@@ -8,6 +8,8 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++extern char* __full_path(const char*, char*);
+ 
+ int
+ _DEFUN(__librt_truncate_r,(r,path,len),
+@@ -15,7 +17,11 @@ _DEFUN(__librt_truncate_r,(r,path,len),
+ 	   const char *path _AND
+ 	   off_t len)
+ {
+-	return lv2errno_r(r,sysLv2FsTruncate(path,len));
++	char resolved_path[PATH_MAX + 1];
++    if (!path || !*path) { r->_errno = path ? ENOENT : EFAULT; return -1; }
++    if (!__full_path(path, resolved_path)) { r->_errno = ENAMETOOLONG; return -1; }
++    path = resolved_path;
++    return lv2errno_r(r,sysLv2FsTruncate(path,len));
+ }
+ 
+ int
+diff --git a/ppu/librt/unlink.c b/ppu/librt/unlink.c
+index f1719eb..2108e14 100644
+--- a/ppu/librt/unlink.c
++++ b/ppu/librt/unlink.c
+@@ -8,11 +8,17 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++extern char* __full_path(const char*, char*);
+ 
+ int
+ _DEFUN(__librt_unlink_r,(r,path),
+ 	   struct _reent *r _AND
+ 	   const char *path)
+ {
+-	return lv2errno_r(r,sysLv2FsUnlink(path));
++	char resolved_path[PATH_MAX + 1];
++    if (!path || !*path) { r->_errno = path ? ENOENT : EFAULT; return -1; }
++    if (!__full_path(path, resolved_path)) { r->_errno = ENAMETOOLONG; return -1; }
++    path = resolved_path;
++    return lv2errno_r(r,sysLv2FsUnlink(path));
+ }
+diff --git a/ppu/librt/utime.c b/ppu/librt/utime.c
+index 23bad62..468857c 100644
+--- a/ppu/librt/utime.c
++++ b/ppu/librt/utime.c
+@@ -8,6 +8,8 @@
+ #include <sys/lv2errno.h>
+ 
+ #include <sys/file.h>
++#include <sys/syslimits.h>
++extern char* __full_path(const char*, char*);
+ #include <utime.h>
+ 
+ int
+@@ -29,5 +31,9 @@ _DEFUN(__librt_utime_r,(r,path,times),
+ 		t.modtime = now;
+ 	}
+ 
+-	return lv2errno_r(r,sysLv2FsUtime(path,&t));
++	char resolved_path[PATH_MAX + 1];
++    if (!path || !*path) { r->_errno = path ? ENOENT : EFAULT; return -1; }
++    if (!__full_path(path, resolved_path)) { r->_errno = ENAMETOOLONG; return -1; }
++    path = resolved_path;
++    return lv2errno_r(r,sysLv2FsUtime(path,&t));
+ }
+\ No newline at end of file

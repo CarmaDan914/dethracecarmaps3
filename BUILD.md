@@ -79,3 +79,26 @@ With the original development directory layout:
 
 These commands document the development configuration.
 A reproducible clean build is not yet verified.
+
+## Modified PSL1GHT runtime
+
+The PS3 port uses a modified PSL1GHT runtime library.
+
+Base revision:
+dd4e8c9be744e3273d665c393fa6d97a87402e2e
+
+Apply patches/PSL1GHT-librt.patch to the PSL1GHT
+source tree before rebuilding the runtime library.
+
+The patch includes filesystem compatibility changes.
+
+## Original PKG packaging commands
+
+    powerpc64-ps3-elf-strip dethrace-release-v0.1.0.elf
+    sprxlinker dethrace-release-v0.1.0.elf
+    make_self_npdrm dethrace-release-v0.1.0.elf release-v0.1.0-package/USRDIR/EBOOT.BIN UP0001-DTHR00001_00-0000000000000000
+    pkg --contentid=UP0001-DTHR00001_00-0000000000000000 release-v0.1.0-package Dethrace_PS3_v0.1.0.pkg
+    package_finalize Dethrace_PS3_v0.1.0.pkg
+
+The package directory requires PARAM.SFO and
+USRDIR/EBOOT.BIN. ICON0.PNG is optional.
