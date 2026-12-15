@@ -2503,6 +2503,7 @@ void LoadExceptionsFile(char* pName) {
     FILE* f;
     char line[256];
     char* tok;
+    char* comment;
     int file_version;
     tException_list e;
     char delimiters[4];
@@ -2522,7 +2523,14 @@ void LoadExceptionsFile(char* pName) {
 
         while (1) {
             GetALineAndDontArgue(f, line);
+            comment = strstr(line, "//");
+            if (comment != NULL) {
+                *comment = '\0';
+            }
             tok = strtok(line, delimiters);
+            if (tok == NULL) {
+                continue;
+            }
             if (DRStricmp(tok, "end") == 0) {
                 break;
             }

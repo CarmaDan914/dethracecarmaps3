@@ -2,13 +2,19 @@
 
 ## Native Carmageddon port for PlayStation 3
 
-**Version 0.1.0 - Public Preview**
+**Version 0.2.1 - Splat Pack Update**
 
 A native PlayStation 3 homebrew port of Dethrace,
-bringing the original 1997 Carmageddon to PS3
+bringing Carmageddon and the Splat Pack expansion to PS3
 without DOS or Windows emulation.
 
 ## Features
+
+- Support for Carmageddon and Carmageddon Splat Pack.
+- Graphical game selection menu with original cover artwork.
+- Independent game directories and saved games.
+- Improved Splat Pack compatibility.
+- Fixed in-game map 3D preview.
 
 - Native PowerPC64 execution.
 - Hardware-accelerated RSX 3D rendering.
@@ -28,7 +34,7 @@ without DOS or Windows emulation.
 ## Requirements
 
 - PlayStation 3 with homebrew support.
-- Original Carmageddon game files.
+- Original Carmageddon and/or Splat Pack game files.
 - Carmageddon 3dfx-compatible game data.
 
 Tested on PlayStation 3 Super Slim,
@@ -36,19 +42,56 @@ firmware 4.88 with PS3HEN.
 
 ## Installation
 
-1. Download the PKG from the Releases section.
+1. Download Dethrace_PS3_v0.2.1_PUBLIC.pkg from Releases.
 2. Install the PKG on your PlayStation 3.
-3. Copy your original Carmageddon DATA directory
-   into:
+3. Prepare your original game data with the appropriate 3dfx patches.
+4. Copy the game directories to the PS3.
+5. Launch Dethrace from the XMB and select your game.
 
-       /dev_hdd0/game/DTHR00001/USRDIR/
+### Required directory structure
 
-4. Ensure that the required 3dfx game data is present.
-5. Launch Dethrace from the XMB.
+    /dev_hdd0/game/DTHR00001/USRDIR/
+        EBOOT.BIN
+        CARMAGEDDON/
+            DATA/
+                GENERAL.TXT
+        SPLATPACK/
+            DATA/
+                GENERAL.TXT
+
+### Carmageddon
+
+Copy the original Carmageddon DATA directory into
+CARMAGEDDON and apply the original Carmageddon 3dfx patch.
+
+### Carmageddon Splat Pack
+
+1. Prepare the original Splat Pack DATA directory.
+2. Apply the standard Splat Pack 3dfx patch.
+3. Copy missing shared files from the original Carmageddon DATA.
+4. Do not overwrite existing Splat Pack files.
+5. Do not copy saved games from Carmageddon.
+6. Ensure that file and directory names are uppercase.
+7. Copy the prepared DATA directory into SPLATPACK.
+
+Some Splat Pack distributions require shared files from
+the original Carmageddon installation, including keymaps,
+fonts and menu animations.
+
+### Updating from v0.1.0
+
+Install the new PKG over the previous installation.
+Back up your existing game data and saved games first.
+
+For dual-game support, place the original Carmageddon DATA
+directory inside CARMAGEDDON and the expansion DATA directory
+inside SPLATPACK.
+
+Do not uninstall the existing application before updating.
 
 ## Current limitations
 
-This is an early public preview.
+This release remains under active development.
 
 - Rendering differences compared with the PC version.
 - Distance fog and background rendering need refinement.
@@ -85,7 +128,7 @@ See BUILD.md for development environment information.
 Dethrace is distributed under the GNU GPL v3.
 BRender and RSXKit retain their MIT licenses.
 
-Original Carmageddon game files are not included.
+Original playable game DATA directories are not included.
 Users must supply their own legally obtained game data.
 
 This is an unofficial fan-made homebrew port.

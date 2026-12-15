@@ -2037,7 +2037,16 @@ void RenderAFrame(int pDepth_mask_on) {
     }
     gRender_screen->pixels = (char*)gRender_screen->pixels + x_shift + y_shift * gRender_screen->row_bytes;
     CalculateConcussion(the_time);
-    BrPixelmapRectangleFill(gDepth_buffer, 0, 0, gRender_screen->width, gRender_screen->height, 0xFFFFFFFF);
+#ifdef DETHRACE_PLATFORM_PS3
+    /* RSX uses the full backbuffer depth surface, including the offset
+     * of the map preview. Clear it before rendering the subviewport. */
+    if (gMap_mode) {
+        BrPixelmapRectangleFill(gDepth_buffer, 0, 0, gDepth_buffer->width, gDepth_buffer->height, 0xFFFFFFFF);
+    } else
+#endif
+    {
+        BrPixelmapRectangleFill(gDepth_buffer, 0, 0, gRender_screen->width, gRender_screen->height, 0xFFFFFFFF);
+    }
     if (gRender_indent && !gMap_mode) {
         BrPixelmapRectangleFill(
             gBack_screen,

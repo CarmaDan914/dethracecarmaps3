@@ -438,6 +438,14 @@ int Harness_Init(int* argc, char* argv[]) {
         return 1;
     }
 
+#ifdef DETHRACE_PLATFORM_PS3
+    if (!harness_game_config.selected_dir[0]) {
+        extern int PS3_SelectGame(void);
+        if (PS3_SelectGame() != 0)
+            return 1;
+    }
+#endif
+
     if (harness_game_config.install_signalhandler) {
         OS_InstallSignalHandler(argv[0]);
     }
@@ -452,6 +460,31 @@ int Harness_Init(int* argc, char* argv[]) {
     PS3_UDP_Log("Dethrace: working directory detection COMPLETE\n");
 #endif
 
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    {
+        const char* paths[] = {
+            "DATA/GENERAL.TXT", "DATA/RACES/CASTLE.TXT",
+            "DATA/RACES/CASTLE2.TXT", "DATA/PIXELMAP/SMOKE.PIX",
+            "DATA/RACES/VOODOO.TXT", "DATA/64X48X8/HEADUP.TXT"
+        };
+        unsigned int i;
+        for (i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+            int a, ae, se, fe, oe;
+            struct stat st;
+            FILE* f;
+            errno = 0; a = access(paths[i], F_OK); ae = errno;
+            errno = 0; se = stat(paths[i], &st);
+            errno = 0; f = fopen(paths[i], "rb"); fe = errno;
+            PS3_UDP_Log("SPLAT02 %s access=%d errno=%d stat=%d fopen=%d errno=%d\n",
+                        paths[i], a, ae, se, f != NULL, fe);
+            if (f != NULL) fclose(f);
+            errno = 0; f = OS_fopen(paths[i], "rb"); oe = errno;
+            PS3_UDP_Log("SPLAT02 OS_fopen=%d errno=%d\n", f != NULL, oe);
+            if (f != NULL) fclose(f);
+        }
+    }
+#endif
+
     if (harness_game_info.mode == eGame_none) {
 #ifdef DETHRACE_PS3_DIAGNOSTICS
         PS3_UDP_Log("Dethrace: before game mode detection\n");
@@ -463,7 +496,15 @@ int Harness_Init(int* argc, char* argv[]) {
 #endif
     }
 
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    PS3_UDP_Log("SPLAT02 mode=%d opengl=%d assets3dfx=%d\n",
+                (int)harness_game_info.mode, (int)harness_game_config.opengl_3dfx_mode,
+                (int)harness_game_info.data_dir_has_3dfx_assets);
+#endif
     if (harness_game_config.opengl_3dfx_mode && !harness_game_info.data_dir_has_3dfx_assets) {
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+        PS3_UDP_Log("SPLAT02 EXIT: missing 3dfx assets\n");
+#endif
         printf("Error: data directory does not contain 3dfx assets so opengl mode cannot be used\n");
         exit(1);
     }

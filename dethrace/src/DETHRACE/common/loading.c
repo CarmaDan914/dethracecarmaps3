@@ -2944,16 +2944,35 @@ br_font* LoadBRFont(char* pName) {
     br_font* the_font;
     tU32 data_size;
     int i;
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    extern void PS3_UDP_Log(const char*, ...);
+#define SPLAT04(...) PS3_UDP_Log(__VA_ARGS__)
+#else
+#define SPLAT04(...) ((void)0)
+#endif
 
     PathCat(the_path, gApplication_path, gGraf_specs[gGraf_spec_index].data_dir_name);
     PathCat(the_path, the_path, "FONTS");
     PathCat(the_path, the_path, pName);
+    SPLAT04("SPLAT04 opening %s\n", the_path);
     f = DRfopen(the_path, "rb");
+    SPLAT04("SPLAT04 opened=%d\n", f != NULL);
+    if (!f) {
+        PDFatalError("Cannot open BRender font");
+        return NULL;
+    }
+    SPLAT04("SPLAT04 before service line %d\n", __LINE__);
     PossibleService();
+    SPLAT04("SPLAT04 after service line %d\n", __LINE__);
     the_font = BrMemAllocate(sizeof(br_font), kMem_br_font);
 
     // we read 0x18 bytes as that is the size of the struct in 32 bit code.
-    fread(the_font, 0x18, 1, f);
+    SPLAT04("SPLAT04 font allocated=%p\n", (void*)the_font);
+    if (!the_font || fread(the_font, 0x18, 1, f) != 1) {
+        fclose(f);
+        PDFatalError("Invalid BRender font header");
+        return NULL;
+    }
 #if !BR_ENDIAN_BIG
     the_font->flags = BrSwap32(the_font->flags);
 
@@ -2965,23 +2984,33 @@ br_font* LoadBRFont(char* pName) {
 #endif
 
     the_font->width = BrMemAllocate(sizeof(br_int_8) * 256, kMem_br_font_wid);
-    fread(the_font->width, sizeof(br_int_8) * 256, 1, f);
+    SPLAT04("SPLAT04 width allocated=%p\n", (void*)the_font->width);
+    if (!the_font->width || fread(the_font->width, sizeof(br_int_8) * 256, 1, f) != 1) { fclose(f); PDFatalError("Invalid font widths"); return NULL; }
     the_font->encoding = BrMemAllocate(sizeof(br_uint_16) * 256, kMem_br_font_enc);
-    fread(the_font->encoding, sizeof(br_uint_16) * 256, 1u, f);
+    SPLAT04("SPLAT04 encoding allocated=%p\n", (void*)the_font->encoding);
+    if (!the_font->encoding || fread(the_font->encoding, sizeof(br_uint_16) * 256, 1u, f) != 1) { fclose(f); PDFatalError("Invalid font encoding"); return NULL; }
 #if !BR_ENDIAN_BIG
     for (i = 0; i < 256; i++) {
         the_font->encoding[DR_FF(i)] = ((the_font->encoding[DR_FF(i)] & 0xff) << 8) | ((the_font->encoding[DR_FF(i)] >> 8));
     }
 #endif
+    SPLAT04("SPLAT04 before service line %d\n", __LINE__);
     PossibleService();
-    fread(&data_size, sizeof(tU32), 1u, f);
+    SPLAT04("SPLAT04 after service line %d\n", __LINE__);
+    if (fread(&data_size, sizeof(tU32), 1u, f) != 1) { fclose(f); PDFatalError("Invalid font size"); return NULL; }
 #if !BR_ENDIAN_BIG
     data_size = BrSwap32(data_size);
 #endif
+    SPLAT04("SPLAT04 before service line %d\n", __LINE__);
     PossibleService();
+    SPLAT04("SPLAT04 after service line %d\n", __LINE__);
+    SPLAT04("SPLAT04 glyph bytes=%u\n", (unsigned)data_size);
     the_font->glyphs = BrMemAllocate(data_size, kMem_br_font_glyphs);
-    fread(the_font->glyphs, data_size, 1u, f);
+    SPLAT04("SPLAT04 glyph allocated=%p\n", (void*)the_font->glyphs);
+    if (!the_font->glyphs || fread(the_font->glyphs, data_size, 1u, f) != 1) { fclose(f); PDFatalError("Invalid font glyphs"); return NULL; }
     fclose(f);
+    SPLAT04("SPLAT04 loaded %s\n", pName);
+#undef SPLAT04
     return the_font;
 }
 

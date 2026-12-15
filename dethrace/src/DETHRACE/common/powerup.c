@@ -16,6 +16,7 @@
 #include "network.h"
 #include "opponent.h"
 #include "pedestrn.h"
+#include "pd/sys.h"
 #include "piping.h"
 #include "pratcam.h"
 #include "sound.h"
@@ -351,19 +352,33 @@ void LoadPowerups(void) {
     int action_index;
     tPowerup* the_powerup;
 
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    extern void PS3_UDP_Log(const char*, ...);
+#define SPLAT05(...) PS3_UDP_Log(__VA_ARGS__)
+#else
+#define SPLAT05(...) ((void)0)
+#endif
     for (i = 0; i < COUNT_OF(gFizzle_in); i++) {
+        SPLAT05("SPLAT05 fizzle loading %s\n", gFizzle_names[i]);
         gFizzle_in[i] = LoadPixelmap(gFizzle_names[i]);
+        SPLAT05("SPLAT05 fizzle result=%p\n", (void*)gFizzle_in[i]);
+        if (!gFizzle_in[i]) { PDFatalError("Missing powerup fizzle pixelmap"); return; }
     }
 
     gFizzle_height = gFizzle_in[0]->height / 4;
     PathCat(the_path, gApplication_path, "POWERUP.TXT");
+    SPLAT05("SPLAT05 opening %s\n", the_path);
     f = DRfopen(the_path, "rt");
+    SPLAT05("SPLAT05 opened=%d\n", f != NULL);
     if (f == NULL) {
         FatalError(kFatalError_LoadResolutionIndependentFile);
     }
     gNumber_of_powerups = GetAnInt(f);
+    SPLAT05("SPLAT05 count=%d\n", gNumber_of_powerups);
+    if (gNumber_of_powerups <= 0 || gNumber_of_powerups > 4096) { fclose(f); PDFatalError("Invalid powerup count"); return; }
     gPowerup_array = BrMemAllocate(sizeof(tPowerup) * gNumber_of_powerups, kMem_powerup_array);
     for (i = 0, the_powerup = gPowerup_array; i < gNumber_of_powerups; i++, the_powerup++) {
+        SPLAT05("SPLAT05 entry=%d\n", i);
         GetALineAndDontArgue(f, the_powerup->message);
         if (strcmp(the_powerup->message, "dummy") == 0) {
             the_powerup->type = 0;
@@ -374,7 +389,9 @@ void LoadPowerups(void) {
             }
         }
         GetAString(f, s);
+        SPLAT05("SPLAT05 icon=%s\n", s);
         the_powerup->icon = LoadPixelmap(s);
+        SPLAT05("SPLAT05 icon result=%p\n", (void*)the_powerup->icon);
         the_powerup->fizzle_type = GetAnInt(f);
         time = 1000 * GetAnInt(f);
         the_powerup->duration = time;
@@ -387,6 +404,8 @@ void LoadPowerups(void) {
         }
 
         action_index = GetAnInt(f);
+        SPLAT05("SPLAT05 action=%d\n", action_index);
+        if (action_index >= (int)COUNT_OF(gGot_procs)) { fclose(f); PDFatalError("Unsupported powerup action"); return; }
         if (action_index < 0) {
             the_powerup->got_proc = NULL;
             the_powerup->lose_proc = NULL;
@@ -397,11 +416,15 @@ void LoadPowerups(void) {
             the_powerup->periodic_proc = gPeriodic_procs[action_index];
         }
         the_powerup->number_of_float_params = GetAnInt(f);
+        SPLAT05("SPLAT05 float count=%d\n", the_powerup->number_of_float_params);
+        if (the_powerup->number_of_float_params < 0 || the_powerup->number_of_float_params > 4096) { fclose(f); PDFatalError("Invalid powerup float count"); return; }
         the_powerup->float_params = BrMemAllocate(sizeof(float) * the_powerup->number_of_float_params, kMem_powerup_float_parms);
         for (j = 0; j < the_powerup->number_of_float_params; j++) {
             the_powerup->float_params[j] = GetAFloat(f);
         }
         the_powerup->number_of_integer_params = GetAnInt(f);
+        SPLAT05("SPLAT05 int count=%d\n", the_powerup->number_of_integer_params);
+        if (the_powerup->number_of_integer_params < 0 || the_powerup->number_of_integer_params > 4096) { fclose(f); PDFatalError("Invalid powerup int count"); return; }
         the_powerup->integer_params = BrMemAllocate(sizeof(int) * the_powerup->number_of_integer_params, kMem_powerup_int_parms);
         for (j = 0; j < the_powerup->number_of_integer_params; j++) {
             the_powerup->integer_params[j] = GetAnInt(f);
@@ -411,6 +434,8 @@ void LoadPowerups(void) {
         the_powerup->net_type = GetAnInt(f);
     }
     fclose(f);
+    SPLAT05("SPLAT05 LoadPowerups COMPLETE\n");
+#undef SPLAT05
 }
 
 // IDA: void __cdecl InitPowerups()

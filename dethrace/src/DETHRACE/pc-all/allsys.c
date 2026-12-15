@@ -280,6 +280,10 @@ void Win32FatalError(char* pStr_1, char* pStr_2) {
 // IDA: void __usercall PDFatalError(char *pThe_str@<EAX>)
 // FUNCTION: CARM95 0x004a633f
 void PDFatalError(char* pThe_str) {
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    extern void PS3_UDP_Log(const char*, ...);
+    PS3_UDP_Log("SPLAT03 PDFatalError: %s\n", pThe_str);
+#endif
     dr_dprintf("FATAL ERROR: %s\n", pThe_str);
     Win32FatalError(pThe_str, "");
 }
@@ -293,17 +297,27 @@ void PDNonFatalError(char* pThe_str) {
 
 // IDA: void __cdecl PDInitialiseSystem()
 // FUNCTION: CARM95 0x004a692c
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+extern void PS3_UDP_Log(const char*, ...);
+#define SPLAT03_STEP(s) PS3_UDP_Log("SPLAT03 before %s\n", s)
+#else
+#define SPLAT03_STEP(s) ((void)0)
+#endif
+
 void PDInitialiseSystem(void) {
     tPath_name the_path;
     FILE* f;
     int len;
 
+    SPLAT03_STEP("KeyBegin");
     KeyBegin();
+    SPLAT03_STEP("InitJoysticks");
     InitJoysticks();
 
     // Demo's do not ship with KEYBOARD.COK file
     if (harness_game_info.defines.ascii_table == NULL) {
         PathCat(the_path, gApplication_path, "KEYBOARD.COK");
+        SPLAT03_STEP("KEYBOARD.COK fopen");
         f = fopen(the_path, "rb");
         if (f == NULL) {
             PDFatalError("This .exe must have KEYBOARD.COK in the DATA folder.");
@@ -311,7 +325,11 @@ void PDInitialiseSystem(void) {
 
         fseek(f, 0, SEEK_END);
         len = ftell(f);
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+        PS3_UDP_Log("SPLAT03 keyboard length=%d capacity=%u\n", len, (unsigned)(sizeof(gASCII_table)+sizeof(gASCII_shift_table)));
+#endif
         rewind(f);
+        SPLAT03_STEP("keyboard fread");
         fread(gASCII_table, len / 2, 1, f);
         fread(gASCII_shift_table, len / 2, 1, f);
         fclose(f);
@@ -322,6 +340,7 @@ void PDInitialiseSystem(void) {
         }
 #endif
     } else {
+        SPLAT03_STEP("keyboard builtin table");
         memcpy(gASCII_table, harness_game_info.defines.ascii_table, sizeof(gASCII_table));
         memcpy(gASCII_shift_table, harness_game_info.defines.ascii_shift_table, sizeof(gASCII_shift_table));
     }

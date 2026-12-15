@@ -568,64 +568,106 @@ void Init2DStuff(void) {
 
 // IDA: void __usercall InitialiseApplication(int pArgc@<EAX>, char **pArgv@<EDX>)
 // FUNCTION: CARM95 0x004bba54
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+extern void PS3_UDP_Log(const char*, ...);
+#define SPLAT03_STEP(s) PS3_UDP_Log("SPLAT03 before %s\n", s)
+#else
+#define SPLAT03_STEP(s) ((void)0)
+#endif
+
 void InitialiseApplication(int pArgc, char** pArgv) {
 
     if (harness_game_config.gore_check) {
         gProgram_state.sausage_eater_mode = gSausage_override ? 1 : (PDGetGorePassword() ? 0 : 1);
+        SPLAT03_STEP("PDDisplayGoreworthiness");
         PDDisplayGoreworthiness(!gProgram_state.sausage_eater_mode);
     } else {
         gProgram_state.sausage_eater_mode = gSausage_override;
     }
 
+    SPLAT03_STEP("MAMSInitMem");
     MAMSInitMem();
+    SPLAT03_STEP("PrintMemoryDump");
     PrintMemoryDump(gSausage_override, *pArgv);
     if (gAustere_override || PDDoWeLeadAnAustereExistance() != 0) {
         gAusterity_mode = 1;
     }
 
+    SPLAT03_STEP("srand");
     srand(time(NULL));
+    SPLAT03_STEP("BrV1dbBeginWrapper_Float");
     BrV1dbBeginWrapper_Float();
+    SPLAT03_STEP("CreateStainlessClasses");
     CreateStainlessClasses();
+    SPLAT03_STEP("InitWobbleStuff");
     InitWobbleStuff();
+    SPLAT03_STEP("LoadGeneralParameters");
     LoadGeneralParameters();
+    SPLAT03_STEP("DefaultNetName");
     DefaultNetName();
+    SPLAT03_STEP("strcpy");
     strcpy(gProgram_state.player_name[0], "MAX DAMAGE");
+    SPLAT03_STEP("strcpy");
     strcpy(gProgram_state.player_name[1], "DIE ANNA");
+    SPLAT03_STEP("RestoreOptions");
     RestoreOptions();
+    SPLAT03_STEP("LoadKeyMapping");
     LoadKeyMapping();
+    SPLAT03_STEP("PDInitScreenVars");
     if (!PDInitScreenVars(pArgc, pArgv)) {
+        SPLAT03_STEP("FatalError");
         FatalError(kFatalError_UnsupportedScreenDepth);
     }
+    SPLAT03_STEP("CalcGrafDataIndex");
     CalcGrafDataIndex();
+    SPLAT03_STEP("PDInitScreen");
     PDInitScreen();
+    SPLAT03_STEP("InitializeBRenderEnvironment");
     InitializeBRenderEnvironment();
+    SPLAT03_STEP("InitDRFonts");
     InitDRFonts();
+    SPLAT03_STEP("InitBRFonts");
     InitBRFonts();
+    SPLAT03_STEP("LoadMiscStrings");
     LoadMiscStrings();
+    SPLAT03_STEP("LoadInRegistees");
     LoadInRegistees();
 
 #ifdef DETHRACE_3DFX_PATCH
 
     // dethrace: if statement added to support all types of games
     if (harness_game_config.opengl_3dfx_mode) {
+        SPLAT03_STEP("InitLineStuff");
         InitLineStuff();
+        SPLAT03_STEP("InitSmokeStuff");
         InitSmokeStuff();
+        SPLAT03_STEP("Init2DStuff");
         Init2DStuff();
     }
 #endif
 
+    SPLAT03_STEP("FinishLoadingGeneral");
     FinishLoadingGeneral();
 #ifndef DETHRACE_3DFX_PATCH
     // 3dfx patch calls this earlier
+    SPLAT03_STEP("InitializePalettes");
     InitializePalettes();
 #endif
+    SPLAT03_STEP("AustereWarning");
     AustereWarning();
+    SPLAT03_STEP("LoadInterfaceStrings");
     LoadInterfaceStrings();
+    SPLAT03_STEP("InitializeActionReplay");
     InitializeActionReplay();
+    SPLAT03_STEP("FlicPaletteAllocate");
     FlicPaletteAllocate();
+    SPLAT03_STEP("InitInterfaceLoadState");
     InitInterfaceLoadState();
+    SPLAT03_STEP("InitTransientBitmaps");
     InitTransientBitmaps();
+    SPLAT03_STEP("InitSound");
     InitSound();
+    SPLAT03_STEP("InitHeadups");
     InitHeadups();
     gDefault_track_material = BrMaterialAllocate("gDefault_track_material");
     gDefault_track_material->index_base = 227;
@@ -638,32 +680,53 @@ void InitialiseApplication(int pArgc, char** pArgv) {
     gDefault_track_material->colour = ((br_colour*)gRender_palette->pixels)[227];
 #endif
 
+    SPLAT03_STEP("BrMaterialAdd");
     BrMaterialAdd(gDefault_track_material);
+    SPLAT03_STEP("InitShadow");
     InitShadow();
+    SPLAT03_STEP("InitFlics");
     InitFlics();
+    SPLAT03_STEP("AllocateStandardLamp");
     AllocateStandardLamp();
+    SPLAT03_STEP("InitAmbience");
     InitAmbience();
+    SPLAT03_STEP("LoadOpponents");
     LoadOpponents();
+    SPLAT03_STEP("LoadPowerups");
     LoadPowerups();
+    SPLAT03_STEP("LoadRaces");
     LoadRaces(gRace_list, &gNumber_of_races, -1);
+    SPLAT03_STEP("InitPaletteAnimate");
     InitPaletteAnimate();
+    SPLAT03_STEP("InitRayCasting");
     InitRayCasting();
+    SPLAT03_STEP("InitDepthEffects");
     InitDepthEffects();
+    SPLAT03_STEP("InitialiseStorageSpace");
     InitialiseStorageSpace(&gOur_car_storage_space, 40, 2, 40, 30);
+    SPLAT03_STEP("InitialiseStorageSpace");
     InitialiseStorageSpace(&gTheir_cars_storage_space, 300, 50, 500, 200);
+    SPLAT03_STEP("InitialiseStorageSpace");
     InitialiseStorageSpace(&gPedestrians_storage_space, 500, 10, 0, 0);
+    SPLAT03_STEP("InitialiseStorageSpace");
     InitialiseStorageSpace(&gTrack_storage_space, 400, 50, 400, 1000);
+    SPLAT03_STEP("InitOilSpills");
     InitOilSpills();
     if (gAustere_time) {
         while (PDGetTotalTime() - gAustere_time < 2000) {
         }
     }
+    SPLAT03_STEP("ClearEntireScreen");
     ClearEntireScreen();
+    SPLAT03_STEP("InitSkids");
     InitSkids();
+    SPLAT03_STEP("InitPeds");
     InitPeds();
     gProgram_state.track_spec.the_actor = NULL;
     gCD_is_in_drive = TestForOriginalCarmaCDinDrive();
+    SPLAT03_STEP("SwitchToLoresMode");
     SwitchToLoresMode();
+    SPLAT03_STEP("PrintMemoryDump");
     PrintMemoryDump(0, "AFTER APPLICATION INITIALISATION");
 }
 
@@ -672,7 +735,9 @@ void InitialiseApplication(int pArgc, char** pArgv) {
 void InitialiseDeathRace(int pArgc, char** pArgv) {
     tPath_name the_path;
 
+    SPLAT03_STEP("PDInitialiseSystem");
     PDInitialiseSystem();
+    SPLAT03_STEP("InitialiseApplication");
     InitialiseApplication(pArgc, pArgv);
     gInitialisation_finished = 1;
 }

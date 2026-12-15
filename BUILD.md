@@ -50,7 +50,12 @@ on real PS3 hardware.
 A clean portable rebuild has compiled successfully,
 but has not yet passed runtime testing.
 
-The public PKG is based on the original working build.
+The v0.2.1 public PKG is based on the original working
+development build.
+
+Both Carmageddon and Splat Pack have been tested successfully
+on real PS3 hardware. A clean rebuild of v0.2.1 has not yet
+been independently verified.
 
 ## Original build commands
 
@@ -94,11 +99,29 @@ The patch includes filesystem compatibility changes.
 
 ## Original PKG packaging commands
 
-    powerpc64-ps3-elf-strip dethrace-release-v0.1.0.elf
-    sprxlinker dethrace-release-v0.1.0.elf
-    make_self_npdrm dethrace-release-v0.1.0.elf release-v0.1.0-package/USRDIR/EBOOT.BIN UP0001-DTHR00001_00-0000000000000000
-    pkg --contentid=UP0001-DTHR00001_00-0000000000000000 release-v0.1.0-package Dethrace_PS3_v0.1.0.pkg
-    package_finalize Dethrace_PS3_v0.1.0.pkg
+    powerpc64-ps3-elf-strip dethrace-v0.2.1-public.elf
+    sprxlinker dethrace-v0.2.1-public.elf
+    make_self_npdrm dethrace-v0.2.1-public.elf release-v0.2.1-package/USRDIR/EBOOT.BIN UP0001-DTHR00001_00-0000000000000000
+    pkg --contentid=UP0001-DTHR00001_00-0000000000000000 release-v0.2.1-package Dethrace_PS3_v0.2.1_PUBLIC.pkg
+    package_finalize Dethrace_PS3_v0.2.1_PUBLIC.pkg
 
 The package directory requires PARAM.SFO and
 USRDIR/EBOOT.BIN. ICON0.PNG is optional.
+
+
+## v0.2.1 package metadata
+
+- TITLE: Dethrace
+- TITLE_ID: DTHR00001
+- APP_VER: 02.01
+- Menu version: v0.2.1
+
+The original public Dethrace PS3 XMB icon is retained.
+
+Release packaging assets are available in packaging/ps3/.
+
+The game selection artwork is embedded in:
+
+    dethrace/src/harness/platforms/ps3_dualgame_art.h
+
+Original playable game data must be supplied by the user.

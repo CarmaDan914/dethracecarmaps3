@@ -285,3 +285,38 @@ BRender developers
 Miniaudio developers
 
 Original Carmageddon developers – Stainless Games
+
+
+## Development milestone - December 2, 2026
+
+### v0.1.0 - Public Preview
+
+- Native RSX hardware-accelerated rendering.
+- Custom BRender renderer using RSXKit.
+- Texture transparency and HUD improvements.
+- Rendering performance optimizations.
+- Analog DualShock 3 gameplay controls.
+- First public PS3 homebrew release.
+- Successfully tested on real PS3 hardware.
+
+## Development milestone - December 15, 2026
+
+### v0.2.1 - Splat Pack Update
+
+- Added support for Carmageddon Splat Pack.
+- Improved expansion-specific data compatibility.
+- Fixed material exception comment parsing.
+- Added a graphical game selection menu.
+- Added separate game directories and saved games.
+- Fixed the 3D preview in map mode.
+- Retained the original Dethrace PS3 XMB icon.
+- Updated application and menu version information.
+- Prepared the public release with diagnostics disabled.
+
+Both Carmageddon and Splat Pack were successfully tested
+on a PlayStation 3 Super Slim running firmware 4.88
+with PS3HEN.
+
+Remaining development goals include soundtrack support,
+rendering refinements, extended stability testing and
+verification of a reproducible clean build.

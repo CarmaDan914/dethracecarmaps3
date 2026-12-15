@@ -1,4 +1,5 @@
 #include <rsxkit/rsxkit.h>
+#include <rsxkit/text.h>
 #include "harness/hooks.h"
 #include "harness/config.h"
 #include "globvars.h"
@@ -515,3 +516,109 @@ const tPlatform_bootstrap PS3_bootstrap = {
     ePlatform_cap_software,
     PS3_Harness_Platform_Init,
 };
+
+#include "ps3_dualgame_art.h"
+
+static void PS3_DualGameArtwork(uint32_t* pixels, int x, int y, int index)
+{
+    int row, col;
+    for (row = 0; row < 420; ++row) {
+        for (col = 0; col < 340; ++col) {
+            unsigned v = dualgame_art[index][row * 340 + col];
+            unsigned r = ((v >> 11) & 31) * 255 / 31;
+            unsigned g = ((v >> 5) & 63) * 255 / 63;
+            unsigned b = (v & 31) * 255 / 31;
+            pixels[(y + row) * 1280 + x + col] = 0xff000000u | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+
+/* Select the data root before the engine detects the game edition. */
+int PS3_SelectGame(void)
+{
+    static const char* roots[] = {
+        "/dev_hdd0/game/DTHR00001/USRDIR/CARMAGEDDON",
+        "/dev_hdd0/game/DTHR00001/USRDIR/SPLATPACK"
+    };
+    static const char* names[] = { "CARMAGEDDON", "SPLAT PACK" };
+    int available[2], selected, armed = 0, previous = 0;
+    char path[256];
+    int i;
+    uint32_t* menu_pixels;
+    rsxkit_fb* menu_fb;
+    int result = 1;
+    for (i = 0; i < 2; ++i) {
+        snprintf(path, sizeof(path), "%s/DATA/GENERAL.TXT", roots[i]);
+        available[i] = access(path, F_OK) == 0;
+    }
+    if (!available[0] && !available[1]) {
+        /* Preserve v0.1 installations using USRDIR/DATA. */
+        PS3_UDP_Log("DUAL01: legacy data layout\n");
+        return 0;
+    }
+    if (!ps3_pad_initialized || !ps3_initialized || !ps3_pixels)
+        return 1;
+    menu_pixels = malloc(1280 * 720 * sizeof(uint32_t));
+    if (!menu_pixels) return 1;
+    menu_fb = rsxkit_fb_create(1280, 720);
+    if (!menu_fb) { free(menu_pixels); return 1; }
+    const rsxkit_canvas canvas = { menu_pixels, 1280, 720, 1280 * 4, RSXKIT_XRGB8888 };
+    selected = available[0] ? 0 : 1;
+    for (;;) {
+        padInfo info;
+        padData data;
+        int buttons = 0;
+        memset(&info, 0, sizeof(info));
+        memset(&data, 0, sizeof(data));
+        if (ioPadGetInfo(&info) == 0 && info.connected && ioPadGetData(0, &data) == 0) {
+            if (data.len > 0) {
+                buttons = ((data.BTN_UP || data.BTN_LEFT) ? 1 : 0) | ((data.BTN_DOWN || data.BTN_RIGHT) ? 2 : 0) |
+                    (data.BTN_CROSS ? 4 : 0) | (data.BTN_CIRCLE ? 8 : 0);
+                if (!buttons) armed = 1;
+            } else {
+                buttons = previous;
+            }
+        } else {
+            armed = 0;
+        }
+        if (armed) {
+            int pressed = buttons & ~previous;
+            if ((pressed & 3) && available[1 - selected]) selected = 1 - selected;
+            if (pressed & 8) break;
+            if (pressed & 4) {
+                snprintf(harness_game_config.selected_dir, sizeof(harness_game_config.selected_dir), "%s", roots[selected]);
+                PS3_UDP_Log("DUAL01: selected %s\n", roots[selected]);
+                memset(&ps3_pad_data, 0, sizeof(ps3_pad_data));
+                result = 0;
+                break;
+            }
+        }
+        previous = buttons;
+        rsxkit_fill(&canvas, 0, 0, 1280, 720, 0x17191c);
+        rsxkit_text_draw(&canvas, 448, 22, "DETHRACE PS3", 0, 0xe04439, 4);
+        rsxkit_text_draw(&canvas, 512, 82, "SELECT YOUR GAME", 0, 0xaeb0b5, 2);
+        for (i = 0; i < 2; ++i) {
+            int x = 238 + i * 440;
+            if (i == selected) {
+                rsxkit_fill(&canvas, x, 125, 364, 490, 0xe33b30);
+                rsxkit_fill(&canvas, x + 5, 130, 354, 480, 0x63201c);
+            }
+            PS3_DualGameArtwork(menu_pixels, x + 12, 137, i);
+            rsxkit_text_draw(&canvas, x + (364 - (int)strlen(names[i]) * 16) / 2, 568,
+                names[i], 0, available[i] ? 0xffffff : 0x888888, 2);
+            if (!available[i])
+                rsxkit_text_draw(&canvas, x + 126, 596, "DATA NOT FOUND", 0, 0xe7a060, 1);
+        }
+        rsxkit_fill(&canvas, 48, 640, 1184, 1, 0x656870);
+        rsxkit_text_draw(&canvas, 48, 666, "X PLAY    < > SELECT    O EXIT", 0, 0xc5c8ce, 2);
+        rsxkit_text_draw(&canvas, 1136, 666, "v0.2.1", 0, 0xc5c8ce, 2);
+        if (rsxkit_fb_upload(menu_fb, menu_pixels, 1280, 720, 1280 * 4, RSXKIT_XRGB8888) != 0)
+            break;
+        rsxkit_frame_begin(0);
+        rsxkit_fb_draw(menu_fb, &ps3_view, NULL);
+        rsxkit_frame_end();
+    }
+    rsxkit_fb_destroy(menu_fb);
+    free(menu_pixels);
+    return result;
+}

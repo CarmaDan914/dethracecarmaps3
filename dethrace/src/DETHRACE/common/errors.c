@@ -174,6 +174,10 @@ void FatalError(int pStr_index, ...) {
     }
     va_end(ap);
     dr_dprintf(the_str);
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    extern void PS3_UDP_Log(const char*, ...);
+    PS3_UDP_Log("SPLAT03 FatalError %d: %s\n", pStr_index, the_str);
+#endif
     FadePaletteUp();
     PDFatalError(the_str);
 }
