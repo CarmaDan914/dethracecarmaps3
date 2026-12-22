@@ -844,6 +844,12 @@ void ProcessModelFaceMaterials(br_model* pModel, tPMFMCB pCallback) {
 
 // IDA: int __usercall LoadNTrackModels@<EAX>(tBrender_storage *pStorage_space@<EAX>, FILE *pF@<EDX>, int pCount@<EBX>)
 // FUNCTION: CARM95 0x00436325
+#ifdef DETHRACE_PLATFORM_PS3
+extern int PDGetTotalTime(void);
+extern void PS3_UDP_Log(const char*, ...);
+extern unsigned int P42FastBytes(void);
+static unsigned int p42_model_ms;
+#endif
 int LoadNTrackModels(tBrender_storage* pStorage_space, FILE* pF, int pCount) {
     tPath_name the_path;
     int i;
@@ -862,7 +868,13 @@ int LoadNTrackModels(tBrender_storage* pStorage_space, FILE* pF, int pCount) {
         str = strtok(s, "\t ,/");
         PathCat(the_path, gApplication_path, "MODELS");
         PathCat(the_path, the_path, str);
+#ifdef DETHRACE_PLATFORM_PS3
+        unsigned int p42_read = PDGetTotalTime();
+#endif
         new_ones = BrModelLoadMany(the_path, temp_array, COUNT_OF(temp_array));
+#ifdef DETHRACE_PLATFORM_PS3
+        p42_model_ms += (unsigned int)PDGetTotalTime() - p42_read;
+#endif
         if (new_ones == 0) {
             FatalError(kFatalError_LoadModelFile_S, str);
         }
@@ -2642,6 +2654,14 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
     br_pixelmap* sky;
     br_material* material;
 
+#ifdef DETHRACE_PLATFORM_PS3
+    unsigned int p42_t = PDGetTotalTime(), p42_ms[13];
+    unsigned int p42_bytes = P42FastBytes();
+    p42_model_ms = 0;
+#define P42_STEP(i) do { unsigned int now42 = PDGetTotalTime(); p42_ms[i] = now42 - p42_t; p42_t = now42; } while (0)
+#else
+#define P42_STEP(i) ((void)0)
+#endif
     killed_sky = 0;
     PathCat(the_path, gApplication_path, "RACES");
     PathCat(the_path, the_path, pFile_name);
@@ -2734,6 +2754,7 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
             }
         }
     }
+    P42_STEP(0);
     if (gRace_file_version > 3) {
         if (gAusterity_mode) {
             SkipNLines(f);
@@ -2745,6 +2766,7 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
     } else {
         LoadSomePixelmaps(&gTrack_storage_space, f);
     }
+    P42_STEP(1);
     LoadSomeShadeTables(&gTrack_storage_space, f);
     if (gRace_file_version > 3) {
         if (gAusterity_mode) {
@@ -2773,6 +2795,7 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
             }
         }
     }
+    P42_STEP(2);
     if (gRace_file_version > 5) {
         if (gAusterity_mode) {
             SkipNLines(f);
@@ -2785,6 +2808,7 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
         LoadSomeTrackModels(&gTrack_storage_space, f);
     }
 
+    P42_STEP(3);
     PrintMemoryDump(0, "JUST LOADED IN TEXTURES/MATS/MODELS FOR TRACK");
     if (gRace_file_version > 5) {
         if (gAusterity_mode) {
@@ -2816,7 +2840,9 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
         gDefault_blend_pc = 75;
     }
     PossibleService();
+    P42_STEP(4);
     ExtractColumns(pTrack_spec);
+    P42_STEP(5);
     for (i = 0; gTrack_storage_space.models_count > i; ++i) {
         PossibleService();
         needs_updating = 0;
@@ -2834,6 +2860,7 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
             DodgyModelUpdate(gTrack_storage_space.models[i]);
         }
     }
+    P42_STEP(6);
     PrintMemoryDump(0, "JUST LOADED IN TRACK ACTOR AND PROCESSED COLUMNS");
     gTrack_actor = pTrack_spec->the_actor;
     if (!gRendering_accessories && !gNet_mode) {
@@ -2986,6 +3013,7 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
     PossibleService();
     GetAString(f, s);
     pRace_info->map_image = LoadPixelmap(s);
+    P42_STEP(7);
     PrintMemoryDump(0, "JUST LOADING SKY/SPEC VOLS/SCREENS/MAP");
     for (i = 0; i < 4; ++i) {
         GetThreeScalars(
@@ -2999,6 +3027,7 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
     GetALineAndDontArgue(f, s);
     AddGroovidelics(f, -2, gUniverse_actor, 720, 0);
     PossibleService();
+    P42_STEP(8);
     PrintMemoryDump(0, "JUST LOADING IN FUNKS AND GROOVES");
     ped_subs = NULL;
     line_count = 0;
@@ -3028,8 +3057,10 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
     if (ped_subs != NULL) {
         BrMemFree(ped_subs);
     }
+    P42_STEP(9);
     PrintMemoryDump(0, "JUST LOADED IN PEDS");
     LoadInOppoPaths(f);
+    P42_STEP(10);
     PrintMemoryDump(0, "JUST LOADED IN OPPO PATHS");
     num_materials = GetAnInt(f);
     for (i = 0; i < num_materials; i++) {
@@ -3124,6 +3155,7 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
     for (i = 0; i < NONCAR_UNUSED_SLOTS; i++, non_car++) {
         non_car->collision_info.driver = eDriver_non_car_unused_slot;
     }
+    P42_STEP(11);
     for (i = 0; i < num_non_cars; i++, non_car++) {
         PossibleService();
         GetAString(f, s);
@@ -3166,6 +3198,16 @@ void LoadTrack(char* pFile_name, tTrack_spec* pTrack_spec, tRace_info* pRace_inf
     fclose(f);
 #ifdef DETHRACE_3DFX_PATCH
     FreeExceptions();
+#endif
+    P42_STEP(12);
+#undef P42_STEP
+#ifdef DETHRACE_PLATFORM_PS3
+    PS3_UDP_Log("LOAD42 header=%u textures=%u tables_materials=%u models=%u actor=%u columns=%u updates=%u ms\n",
+        p42_ms[0],p42_ms[1],p42_ms[2],p42_ms[3],p42_ms[4],p42_ms[5],p42_ms[6]);
+    PS3_UDP_Log("LOAD42 sky_map=%u animations=%u peds=%u paths=%u modifiers=%u noncars_tail=%u ms\n",
+        p42_ms[7],p42_ms[8],p42_ms[9],p42_ms[10],p42_ms[11],p42_ms[12]);
+    PS3_UDP_Log("LOAD42 model_load=%u model_other=%u ms fast_bytes=%u\n",
+        p42_model_ms,p42_ms[3]-p42_model_ms,P42FastBytes()-p42_bytes);
 #endif
 }
 

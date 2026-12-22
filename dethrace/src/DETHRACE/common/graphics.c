@@ -607,6 +607,27 @@ void CopyWords(char* pDst, char* pSrc, int pN) {
 }
 
 // IDA: void __usercall Copy8BitStripImageTo16Bit(br_pixelmap *pDest@<EAX>, br_int_16 pDest_x@<EDX>, br_int_16 pOffset_x@<EBX>, br_int_16 pDest_y@<ECX>, br_int_16 pOffset_y, tS8 *pSource, br_int_16 pSource_x, br_int_16 pSource_y, br_uint_16 pWidth, br_uint_16 pHeight)
+#ifdef DETHRACE_PLATFORM_PS3
+/* Strip literals are at most 128 bytes and may start at odd addresses.
+ * Fixed-size copies avoid alignment assumptions and per-run dispatch. */
+static inline void p26_copy(char *dst, const char *src, int n) {
+    while (n >= 16) {
+        __builtin_memcpy(dst, src, 16);
+        dst += 16;
+        src += 16;
+        n -= 16;
+    }
+    if (n & 8) { __builtin_memcpy(dst, src, 8); dst += 8; src += 8; }
+    if (n & 4) { __builtin_memcpy(dst, src, 4); dst += 4; src += 4; }
+    if (n & 2) { __builtin_memcpy(dst, src, 2); dst += 2; src += 2; }
+    if (n & 1) *dst = *src;
+}
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("O3")))
+#endif
+#else
+#define p26_copy CopyWords
+#endif
 void Copy8BitStripImageTo16Bit(br_pixelmap* pDest, br_int_16 pDest_x, br_int_16 pOffset_x, br_int_16 pDest_y, br_int_16 pOffset_y, tS8* pSource, br_int_16 pSource_x, br_int_16 pSource_y, br_uint_16 pWidth, br_uint_16 pHeight) {
     int i;
     int j;
@@ -669,13 +690,13 @@ void Copy8BitStripImageTo16Bit(br_pixelmap* pDest, br_int_16 pDest_x, br_int_16 
                 x_byte += -chunk_length;
                 if (old_x_byte >= 0) {
                     if (destn_width >= x_byte) {
-                        CopyWords(destn_ptr2, (char*)pSource, -chunk_length);
+                        p26_copy(destn_ptr2, (char*)pSource, -chunk_length);
                         destn_ptr2 += -chunk_length;
                     } else if (old_x_byte < destn_width) {
-                        CopyWords(destn_ptr2, (char*)pSource, destn_width - old_x_byte);
+                        p26_copy(destn_ptr2, (char*)pSource, destn_width - old_x_byte);
                     }
                 } else if (x_byte > 0) {
-                    CopyWords(destn_ptr2, (char*)&pSource[-old_x_byte], -chunk_length + old_x_byte);
+                    p26_copy(destn_ptr2, (char*)&pSource[-old_x_byte], -chunk_length + old_x_byte);
                     destn_ptr2 += -chunk_length + old_x_byte;
                 }
                 pSource += -chunk_length;
@@ -684,6 +705,9 @@ void Copy8BitStripImageTo16Bit(br_pixelmap* pDest, br_int_16 pDest_x, br_int_16 
         destn_ptr += pDest->row_bytes;
     }
 }
+#ifndef DETHRACE_PLATFORM_PS3
+#undef p26_copy
+#endif
 
 // IDA: void __usercall CopyStripImage(br_pixelmap *pDest@<EAX>, br_int_16 pDest_x@<EDX>, br_int_16 pOffset_x@<EBX>, br_int_16 pDest_y@<ECX>, br_int_16 pOffset_y, tS8 *pSource, br_int_16 pSource_x, br_int_16 pSource_y, br_uint_16 pWidth, br_uint_16 pHeight)
 // FUNCTION: CARM95 0x004b3307
@@ -1956,6 +1980,9 @@ void RenderAFrame(int pDepth_mask_on) {
     the_time = GetTotalTime();
     old_pixels = gRender_screen->pixels;
     cockpit_on = gProgram_state.cockpit_on && gProgram_state.cockpit_image_index >= 0 && !gMap_mode;
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_3DFX_PATCH)
+    PS3SparkFrameBegin();
+#endif
     gMirror_on__graphics = gProgram_state.mirror_on && cockpit_on && gProgram_state.which_view == eView_forward;
     if (gMap_mode) {
         real_origin_x = gBack_screen->origin_x;
@@ -2005,6 +2032,15 @@ void RenderAFrame(int pDepth_mask_on) {
     if (!gAction_replay_mode) {
         CalculateWobblitude(the_time);
     }
+#ifdef DETHRACE_PLATFORM_PS3
+    /* P39 mirror diagnostic: stabilize cockpit and rear view together. */
+    const int p39_saved_x = gScreen_wobble_x;
+    const int p39_saved_y = gScreen_wobble_y;
+    if (cockpit_on && gMirror_on__graphics && !gAction_replay_mode) {
+        gScreen_wobble_x = 0;
+        gScreen_wobble_y = 0;
+    }
+#endif
     if (cockpit_on) {
         if (-gScreen_wobble_x > gX_offset) {
             x_shift = -gX_offset;
@@ -2192,11 +2228,69 @@ void RenderAFrame(int pDepth_mask_on) {
 #endif
 
     P04_MARK(1);
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    static unsigned p31_hits, p31_builds, p31_still;
+    static unsigned p31_last, p31_worst, p31_slow;
+    static int p31_prev_still;
+    unsigned p31_now = PDGetTotalTime();
+    int p31_stationary = cockpit_on && gMirror_on__graphics &&
+        fabs(gProgram_state.current_car.speedo_speed) * WORLD_SCALE * 3600.0 < 0.5;
+    static unsigned p35_samples, p35_slow, p35_worst;
+    static int p35_prev;
+    int driving35 = cockpit_on && gMirror_on__graphics && !p31_stationary && !gAction_replay_mode;
+    if (driving35 && p35_prev) {
+        unsigned elapsed35 = p31_now - p31_last;
+        ++p35_samples;
+        if (elapsed35 > 20) ++p35_slow;
+        if (elapsed35 > p35_worst) p35_worst = elapsed35;
+    }
+    p35_prev = driving35;
+    if (p31_stationary && p31_prev_still) {
+        unsigned dt = p31_now - p31_last;
+        if (dt > p31_worst) p31_worst = dt;
+        if (dt > 20) ++p31_slow;
+    }
+    p31_last = p31_now;
+    p31_prev_still = p31_stationary;
+    if (p31_stationary) ++p31_still;
+    static unsigned p25_sum[14], p25_cockpit, p25_mirror;
+    unsigned p25_last = PDGetTotalTime();
+#define P25_MARK(i) do { unsigned p25_now = PDGetTotalTime(); p25_sum[i] += p25_now - p25_last; p25_last = p25_now; } while (0)
+    if (cockpit_on) ++p25_cockpit;
+    if (gMirror_on__graphics) ++p25_mirror;
+#else
+#define P25_MARK(i) ((void)0)
+#endif
     gCamera->t.t.mat = old_camera_matrix;
 #ifdef DETHRACE_3DFX_PATCH
     if (cockpit_on) {
         PDUnlockRealBackScreen(1);
         PDLockRealBackScreen(1);
+        P25_MARK(0);
+#ifdef DETHRACE_PLATFORM_PS3
+        extern int RSXCockpitBegin(br_pixelmap *, const void *, int, int);
+        extern void RSXCockpitEnd(br_pixelmap *);
+        /* Cache only after two matching offsets. Image, target and dimensions
+         * are checked by RSXCockpitBegin, independently of car speed. */
+        static int prev_x, prev_y, prev_valid;
+        int layer = 0;
+        int stable = prev_valid && prev_x == gScreen_wobble_x &&
+                     prev_y == gScreen_wobble_y;
+        prev_x = gScreen_wobble_x;
+        prev_y = gScreen_wobble_y;
+        prev_valid = gMirror_on__graphics && !gAction_replay_mode;
+        if (stable && prev_valid) {
+            layer = RSXCockpitBegin(gBack_screen,
+                gProgram_state.current_car.cockpit_images[gProgram_state.cockpit_image_index],
+                prev_x - gCurrent_graf_data->cock_margin_x,
+                prev_y - gCurrent_graf_data->cock_margin_y);
+        }
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+        if (layer == 1) ++p31_hits;
+        if (layer == -1) ++p31_builds;
+#endif
+        if (layer != 1) {
+#endif
         CopyStripImage(
             gBack_screen,
             -gCurrent_graf_data->cock_margin_x,
@@ -2208,9 +2302,14 @@ void RenderAFrame(int pDepth_mask_on) {
             0,
             gCurrent_graf_data->total_cock_width,
             gCurrent_graf_data->total_cock_height);
+#ifdef DETHRACE_PLATFORM_PS3
+            if (layer == -1) RSXCockpitEnd(gBack_screen);
+        }
+#endif
     }
 #endif
 
+    P25_MARK(1);
     if (gMirror_on__graphics) {
 #ifdef DETHRACE_3DFX_PATCH
         if (gVoodoo_rush_mode >= 1) {
@@ -2231,14 +2330,17 @@ void RenderAFrame(int pDepth_mask_on) {
         DoSpecialCameraEffect(gRearview_camera, &gRearview_camera_to_world);
         ConditionallyFillWithSky(gRearview_screen);
 #ifdef DETHRACE_3DFX_PATCH
+        P25_MARK(2);
         PDUnlockRealBackScreen(1);
 
         // Added by dethrace
         // Rearview mirror is drawn on top of the 2d cockpit, so we must ensure that all the 2d pixel
         // writes have been flushed to the framebuffer first
+        P25_MARK(3);
         BrPixelmapFlush(gBack_screen);
         // ---
 #endif
+        P25_MARK(4);
         BrZbSceneRenderBegin(gUniverse_actor, gRearview_camera, gRearview_screen, gRearview_depth_buffer);
         ProcessNonTrackActors(
             gRearview_screen,
@@ -2246,25 +2348,35 @@ void RenderAFrame(int pDepth_mask_on) {
             gRearview_camera,
             &gRearview_camera_to_world,
             &old_mirror_cam_matrix);
+        P25_MARK(5);
         ProcessTrack(gUniverse_actor, &gProgram_state.track_spec, gRearview_camera, &gRearview_camera_to_world, 0);
+        P25_MARK(6);
         RenderLollipops();
         DepthEffectSky(gRearview_screen, gRearview_depth_buffer, gRearview_camera, &gRearview_camera_to_world);
         DepthEffect(gRearview_screen, gRearview_depth_buffer, gRearview_camera, &gRearview_camera_to_world);
+        P25_MARK(7);
         if (!gAusterity_mode) {
             ProcessTrack(gUniverse_actor, &gProgram_state.track_spec, gRearview_camera, &gRearview_camera_to_world, 1);
         }
+        P25_MARK(8);
         RenderSplashes();
 #ifdef DETHRACE_3DFX_PATCH
-        RenderSmoke(gRearview_screen, gRearview_depth_buffer, gRearview_camera, &gRearview_camera_to_world, gFrame_period);
-        RenderSparks(gRearview_screen, gRearview_depth_buffer, gRearview_camera, &gRearview_camera_to_world, gFrame_period);
+        P25_MARK(12);
+        /* P38 mirror diagnostic: omit RenderSmoke */
+        P25_MARK(13);
+        /* P38 mirror diagnostic: omit RenderSparks */
 #endif
+        P25_MARK(9);
         BrZbSceneRenderEnd();
 #ifdef DETHRACE_3DFX_PATCH
+        P25_MARK(10);
         PDLockRealBackScreen(1);
 #endif
         gRearview_camera->t.t.mat = old_mirror_cam_matrix;
         gRendering_mirror = 0;
     }
+    P25_MARK(11);
+#undef P25_MARK
     P04_MARK(2);
     if (!gMap_mode) {
 #if !defined(DETHRACE_3DFX_PATCH)
@@ -2467,11 +2579,39 @@ void RenderAFrame(int pDepth_mask_on) {
 #endif
         memset(p08_sum, 0, sizeof(p08_sum));
         RSXPerf08Report();
+        PS3_UDP_Log("MIRROR28: cockpit=%u mirror=%u lock=%.2f strip=%.2f setup=%.2f unlock=%.2f flush=%.2f actors=%.2f track=%.2f depth=%.2f track2=%.2f fx=%.2f end=%.2f relock=%.2f ms/frame\n",
+            p25_cockpit, p25_mirror, p25_sum[0]/60.0, p25_sum[1]/60.0,
+            p25_sum[2]/60.0, p25_sum[3]/60.0, p25_sum[4]/60.0,
+            p25_sum[5]/60.0, p25_sum[6]/60.0, p25_sum[7]/60.0,
+            p25_sum[8]/60.0, (p25_sum[12]+p25_sum[13]+p25_sum[9])/60.0, p25_sum[10]/60.0, p25_sum[11]/60.0);
+#ifdef DETHRACE_3DFX_PATCH
+#ifdef DETHRACE_PLATFORM_PS3
+        extern void PS3SmokeReport34(void);
+        PS3SmokeReport34();
+#ifdef DETHRACE_3DFX_PATCH
+        extern void PS3SparkReport36(void);
+        PS3SparkReport36();
+#endif
+#endif
+        PS3_UDP_Log("FX30: splashes=%.3f smoke=%.3f sparks=%.3f ms/frame\n",
+            p25_sum[12]/60.0, p25_sum[13]/60.0, p25_sum[9]/60.0);
+#endif
+        PS3_UDP_Log("DASH33: still=%u hits=%u builds=%u slow=%u worst_ms=%u\n", p31_still, p31_hits, p31_builds, p31_slow, p31_worst);
+        PS3_UDP_Log("DRIVE35: samples=%u over20=%u worst_ms=%u\n", p35_samples, p35_slow, p35_worst);
+        p35_samples = p35_slow = p35_worst = 0;
+        p31_slow = p31_worst = 0;
+        p31_hits = p31_builds = p31_still = 0;
+        memset(p25_sum, 0, sizeof(p25_sum));
+        p25_cockpit = p25_mirror = 0;
         memset(p04_sum, 0, sizeof(p04_sum));
         p04_count = 0;
     }
 #endif
 #undef P04_MARK
+#ifdef DETHRACE_PLATFORM_PS3
+    gScreen_wobble_x = p39_saved_x;
+    gScreen_wobble_y = p39_saved_y;
+#endif
 }
 
 // IDA: void __cdecl InitPaletteAnimate()
@@ -2551,6 +2691,11 @@ void SetFadedPalette(int pDegree) {
 
 // IDA: void __cdecl FadePaletteDown()
 // FUNCTION: CARM95 0x004b7a98
+#ifdef DETHRACE_PLATFORM_PS3
+int p46_loading_fade_ms = 500;
+#else
+#define p46_loading_fade_ms 500
+#endif
 void FadePaletteDown(void) {
     int i;
     int start_time;
@@ -2564,8 +2709,8 @@ void FadePaletteDown(void) {
     MungeEngineNoise();
     gFaded_palette = 0;
     start_time = PDGetTotalTime();
-    while ((the_time = PDGetTotalTime() - start_time) < 500) {
-        SetFadedPalette(256 - ((the_time * 256) / 500));
+    while ((the_time = PDGetTotalTime() - start_time) < p46_loading_fade_ms) {
+        SetFadedPalette(256 - ((the_time * 256) / p46_loading_fade_ms));
     }
     SetFadedPalette(0);
     gFaded_palette = 1;
@@ -2584,8 +2729,8 @@ void FadePaletteUp(void) {
 
     gFaded_palette = 0;
     start_time = PDGetTotalTime();
-    while ((the_time = PDGetTotalTime() - start_time) < 500) {
-        SetFadedPalette((the_time * 256) / 500);
+    while ((the_time = PDGetTotalTime() - start_time) < p46_loading_fade_ms) {
+        SetFadedPalette((the_time * 256) / p46_loading_fade_ms);
     }
     DRSetPalette(gCurrent_palette);
 }

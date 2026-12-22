@@ -18,6 +18,8 @@
 #include "utility.h"
 #include "world.h"
 #include <math.h>
+#include <stdint.h>
+#include <string.h>
 #include <stdlib.h>
 
 tDepth_effect gDistance_depth_effects[4];
@@ -193,31 +195,72 @@ void FogAccordingToGPSCDE(br_material* pMaterial) {
     BrMaterialUpdate(pMaterial, BR_MATU_ALL);
 }
 
+#ifdef DETHRACE_PLATFORM_PS3
+/* Material settings are identical for all faces within one FrobFog pass. */
+static br_material *p45_seen[2048];
+static unsigned int p45_calls, p45_updates;
+static void P45Fog(br_material *mat) {
+    unsigned int slot = (unsigned int)(((uintptr_t)mat >> 4) & 2047u);
+    unsigned int i;
+    ++p45_calls;
+    if (!mat) return;
+    for (i = 0; i < 16; ++i) {
+        if (p45_seen[slot] == mat) return;
+        if (!p45_seen[slot]) {
+            p45_seen[slot] = mat;
+            break;
+        }
+        slot = (slot + 1u) & 2047u;
+    }
+    /* A full probe range costs another update, never a missed material. */
+    ++p45_updates;
+    FogAccordingToGPSCDE(mat);
+}
+#else
+#define P45Fog FogAccordingToGPSCDE
+#endif
+
 // IDA: void __cdecl FrobFog()
 void FrobFog(void) {
     int i;
     br_material* mat;
+#ifdef DETHRACE_PLATFORM_PS3
+    unsigned int p45_start = PDGetTotalTime();
+    memset(p45_seen, 0, sizeof(p45_seen));
+    p45_calls = p45_updates = 0;
+#endif
 
     if (gTrack_actor) {
-        ProcessMaterials(gTrack_actor, (tPMFM2CB*)FogAccordingToGPSCDE);
+        ProcessMaterials(gTrack_actor, (tPMFM2CB*)P45Fog);
     }
     if (gNon_track_actor) {
-        ProcessMaterials(gNon_track_actor, (tPMFM2CB*)FogAccordingToGPSCDE);
+        ProcessMaterials(gNon_track_actor, (tPMFM2CB*)P45Fog);
     }
     for (i = 0; i < COUNT_OF(gMaterial); i++) {
         mat = gMaterial[i];
-        FogAccordingToGPSCDE(mat);
+        P45Fog(mat);
     }
     for (i = 0; i < COUNT_OF(gCurrent_race.material_modifiers); i++) {
         mat = gCurrent_race.material_modifiers[i].skid_mark_material;
         if (mat) {
-            FogAccordingToGPSCDE(mat);
+            P45Fog(mat);
         }
     }
-    FogAccordingToGPSCDE(gDefault_track_material);
+    P45Fog(gDefault_track_material);
     if (gPed_material) {
-        FogAccordingToGPSCDE(gPed_material);
+        P45Fog(gPed_material);
     }
+#ifdef DETHRACE_PLATFORM_PS3
+    {
+        extern void PS3_UDP_Log(const char*, ...);
+        static unsigned int reports;
+        if (reports < 12) {
+            ++reports;
+            PS3_UDP_Log("LOAD45 fog_calls=%u updates=%u fog_ms=%u\n",
+                p45_calls, p45_updates, (unsigned int)PDGetTotalTime()-p45_start);
+        }
+    }
+#endif
 }
 
 // IDA: void __usercall InstantDepthChange(tDepth_effect_type pType@<EAX>, br_pixelmap *pSky_texture@<EDX>, int pStart@<EBX>, int pEnd@<ECX>)

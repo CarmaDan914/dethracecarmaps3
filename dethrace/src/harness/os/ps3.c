@@ -98,6 +98,31 @@ char* OS_GetNextFileInDirectory(void) {
     return NULL;
 }
 
+/* P41: transient index for read-only case fallback during race loading. */
+static struct {
+    char dir[512], names[8192];
+    size_t used;
+} p41_dirs[8];
+static unsigned int p41_next, p41_reads, p41_scans, p41_hits, p41_buffers;
+static int p41_active;
+void P41LoadStart(void);
+void P41LoadEnd(void);
+void P41LoadStart(void) {
+    memset(p41_dirs, 0, sizeof(p41_dirs));
+    p41_next = p41_reads = p41_scans = p41_hits = p41_buffers = 0;
+    p41_active = 1;
+}
+void P41LoadEnd(void) {
+    extern void PS3_UDP_Log(const char*, ...);
+    p41_active = 0;
+    PS3_UDP_Log("LOAD41 reads=%u scans=%u index_hits=%u buffered=%u\n",
+        p41_reads, p41_scans, p41_hits, p41_buffers);
+}
+static FILE* p41_buffer(FILE *f, int loading) {
+    if (f && loading && setvbuf(f, NULL, _IOFBF, 16384) == 0) ++p41_buffers;
+    return f;
+}
+
 FILE* OS_fopen(const char* pathname, const char* mode) {
     FILE* f = fopen(pathname, mode);
     char buffer[512];
@@ -107,8 +132,11 @@ FILE* OS_fopen(const char* pathname, const char* mode) {
     DIR* pDir;
     struct dirent* pDirent;
 
+    int loading = p41_active && mode[0] == 'r' && !strchr(mode, '+');
+    if (loading) ++p41_reads;
+    if (p41_active && !loading) memset(p41_dirs, 0, sizeof(p41_dirs));
     if (f != NULL) {
-        return f;
+        return p41_buffer(f, loading);
     }
 
     if (strlen(pathname) >= sizeof(buffer)) {
@@ -121,31 +149,68 @@ FILE* OS_fopen(const char* pathname, const char* mode) {
     pDirName = ps3_dirname(buffer);
     pBaseName = ps3_basename(buffer2);
 
+    if (loading && *pDirName) {
+        unsigned int i;
+        for (i = 0; i < 8; ++i) {
+            if (strcmp(p41_dirs[i].dir, pDirName) != 0) continue;
+            for (size_t j = 0; j < p41_dirs[i].used; ) {
+                const char *name = p41_dirs[i].names + j;
+                if (!strcasecmp(name, pBaseName)) {
+                    char path[1024];
+                    int n = snprintf(path, sizeof(path), "%s/%s", pDirName, name);
+                    if (n >= 0 && n < (int)sizeof(path)) f = fopen(path, mode);
+                    break;
+                }
+                j += strlen(name) + 1;
+            }
+            ++p41_hits;
+            return p41_buffer(f, loading);
+        }
+        ++p41_scans;
+    }
     pDir = opendir(pDirName);
 
     if (pDir == NULL) {
         return NULL;
     }
 
-    while ((pDirent = readdir(pDir)) != NULL) {
-        if (strcasecmp(pBaseName, pDirent->d_name) == 0) {
-            char full_path[1024];
-
-            if (snprintf(full_path, sizeof(full_path), "%s/%s",
-                    pDirName, pDirent->d_name) < (int)sizeof(full_path)) {
-                f = fopen(full_path, mode);
-            }
+    unsigned int slot = loading ? (p41_next++ % 8) : 0;
+    int complete = loading, matched = 0;
+    if (loading) {
+        p41_dirs[slot].dir[0] = 0;
+        p41_dirs[slot].used = 0;
+    }
+    for (;;) {
+        errno = 0;
+        pDirent = readdir(pDir);
+        if (!pDirent) {
+            if (errno) complete = 0;
             break;
         }
+        if (complete) {
+            size_t len = strlen(pDirent->d_name) + 1;
+            if (len > sizeof(p41_dirs[slot].names) - p41_dirs[slot].used) complete = 0;
+            else {
+                memcpy(p41_dirs[slot].names + p41_dirs[slot].used, pDirent->d_name, len);
+                p41_dirs[slot].used += len;
+            }
+        }
+        if (!matched && !strcasecmp(pBaseName, pDirent->d_name)) {
+            char full_path[1024];
+            int n = snprintf(full_path, sizeof(full_path), "%s/%s", pDirName, pDirent->d_name);
+            if (n >= 0 && n < (int)sizeof(full_path)) f = fopen(full_path, mode);
+            matched = 1;
+        }
+        if (matched && !complete) break;
     }
-
+    if (complete) strcpy(p41_dirs[slot].dir, pDirName);
     closedir(pDir);
 
     if (harness_game_config.verbose && f == NULL) {
         fprintf(stderr, "Failed to open \"%s\"\n", pathname);
     }
 
-    return f;
+    return p41_buffer(f, loading);
 }
 
 char* OS_Dirname(const char* path) {

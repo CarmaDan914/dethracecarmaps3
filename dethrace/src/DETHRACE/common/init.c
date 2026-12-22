@@ -712,10 +712,12 @@ void InitialiseApplication(int pArgc, char** pArgv) {
     InitialiseStorageSpace(&gTrack_storage_space, 400, 50, 400, 1000);
     SPLAT03_STEP("InitOilSpills");
     InitOilSpills();
+#ifndef DETHRACE_PLATFORM_PS3
     if (gAustere_time) {
         while (PDGetTotalTime() - gAustere_time < 2000) {
         }
     }
+#endif
     SPLAT03_STEP("ClearEntireScreen");
     ClearEntireScreen();
     SPLAT03_STEP("InitSkids");
@@ -839,6 +841,13 @@ void CopyMaterialColourFromIndex(br_material* pMaterial) {
 // FUNCTION: CARM95 0x004bc4b1
 void InitRace(void) {
 
+#ifdef DETHRACE_PLATFORM_PS3
+    extern void PS3_UDP_Log(const char*, ...);
+    unsigned int p44_t = PDGetTotalTime(), p44[9];
+#define P44_MARK(k) do { unsigned int tick44 = PDGetTotalTime(); p44[k] = tick44 - p44_t; p44_t = tick44; } while (0)
+#else
+#define P44_MARK(k) ((void)0)
+#endif
     SwitchToRealResolution();
     gINT_005454c4 = 0;
     ClearConcussion();
@@ -848,6 +857,7 @@ void InitRace(void) {
     HideSkids();
     PossibleService();
     BuildColourTable(gRender_palette);
+    P44_MARK(0);
     PossibleService();
     gINT_0055142c = 0;
     gStart_race_sent = 0;
@@ -865,6 +875,7 @@ void InitRace(void) {
     LoadFont(kFont_NEWHITE);
     LoadFont(kFont_NEWRED);
     LoadFont(kFont_NEWBIGGR);
+    P44_MARK(1);
     PossibleService();
     ResetRecoveryVouchers();
     gMap_mode = 0;
@@ -887,6 +898,7 @@ void InitRace(void) {
     gAction_replay_mode = 0;
     SwitchToRealResolution();
     InitPratcam();
+    P44_MARK(2);
     SwitchToLoresMode();
     gProgram_state.credits_earned = 0;
     gProgram_state.credits_lost = 0;
@@ -903,12 +915,24 @@ void InitRace(void) {
     SetIntegerMapRenders();
     AdjustRenderScreenSize();
     PrintMemoryDump(0, "DIRECTLY BEFORE LOADING IN TRACK");
+    P44_MARK(3);
+#ifdef DETHRACE_PLATFORM_PS3
+    unsigned int p41_track = PDGetTotalTime();
+#endif
     LoadInTrack();
+    P44_MARK(4);
+#ifdef DETHRACE_PLATFORM_PS3
+    {
+        extern void PS3_UDP_Log(const char*, ...);
+        PS3_UDP_Log("LOAD41 track=%u ms\n", (unsigned int)PDGetTotalTime()-p41_track);
+    }
+#endif
     if (gYon_multiplier != 1.0f) {
         AdjustRenderScreenSize();
     }
     PrintMemoryDump(0, "DIRECTLY AFTER LOADING IN TRACK");
     LoadCopCars();
+    P44_MARK(5);
 #ifdef DETHRACE_3DFX_PATCH
     // In the 3dfx patch this code was moved from `LoadTrack` so that the pedestrian material would be
     // fogged correctly
@@ -927,7 +951,15 @@ void InitRace(void) {
     }
 #endif
     PrintMemoryDump(0, "AFTER LOADING IN COPS");
+#ifdef DETHRACE_PLATFORM_PS3
+    unsigned int p45_shade = PDGetTotalTime();
+    unsigned int p45_depth = p45_shade - p44_t;
+#endif
     SaveShadeTables();
+    P44_MARK(6);
+#ifdef DETHRACE_PLATFORM_PS3
+    PS3_UDP_Log("LOAD45 depth_ms=%u shade_ms=%u\n", p45_depth, p44_t-p45_shade);
+#endif
     gCountdown = 7;
     gTimer = 1000 * gCurrent_race.initial_timer[gProgram_state.skill_level];
     gLap = 1;
@@ -956,6 +988,7 @@ void InitRace(void) {
     PossibleService();
     SetCarSuspGiveAndHeight(&gProgram_state.current_car, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f);
     InitPowerups();
+    P44_MARK(7);
     PossibleService();
     ResetSparks();
     PossibleService();
@@ -968,6 +1001,12 @@ void InitRace(void) {
     }
     gInitialised_grid = 0;
     SwitchToLoresMode();
+    P44_MARK(8);
+#undef P44_MARK
+#ifdef DETHRACE_PLATFORM_PS3
+    PS3_UDP_Log("LOAD44 setup=%u fonts=%u pratcam_block=%u pretrack=%u track=%u cops=%u depth_shade=%u powerups_block=%u tail=%u ms\n",
+        p44[0],p44[1],p44[2],p44[3],p44[4],p44[5],p44[6],p44[7],p44[8]);
+#endif
 }
 
 // IDA: void __cdecl DisposeRace()

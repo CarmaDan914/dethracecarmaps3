@@ -1335,8 +1335,8 @@ void Copy8BitTo16BitRectangleWithTransparency(br_pixelmap* pDst, tS16 pDst_x, tS
     }
 
 #ifdef DETHRACE_PLATFORM_PS3
-    extern void RSXHUDRows(br_pixelmap*, int, int);
-    RSXHUDRows(pDst, pDst_y, pHeight);
+    extern void RSXHUDRect(br_pixelmap*, int, int, int, int);
+    RSXHUDRect(pDst, pDst_x, pDst_y, pWidth, pHeight);
 #endif
     palette_entry = PaletteOf16Bits(pPalette)->pixels;
     for (y = 0; y < pHeight; y++) {
@@ -1362,8 +1362,8 @@ void Copy8BitToOnscreen16BitRectangleWithTransparency(br_pixelmap* pDst, tS16 pD
     tU16* palette_entry;
 
 #ifdef DETHRACE_PLATFORM_PS3
-    extern void RSXHUDRows(br_pixelmap*, int, int);
-    RSXHUDRows(pDst, pDst_y, pHeight);
+    extern void RSXHUDRect(br_pixelmap*, int, int, int, int);
+    RSXHUDRect(pDst, pDst_x, pDst_y, pWidth, pHeight);
 #endif
     palette_entry = PaletteOf16Bits(pPalette)->pixels;
     for (y = 0; y < pHeight; y++) {

@@ -14,6 +14,53 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#ifdef DETHRACE_PLATFORM_PS3
+#include <fcntl.h>
+#include <unistd.h>
+static int p49_auto_3dfx, p49_auto_hires;
+static const char p49_defaults[] =
+    "; Dethrace PS3 - shared by Carmageddon and Splat Pack\n"
+    "; Edit while the game is closed. Restart to apply changes.\n"
+    "; Keep the Games section absent to use the PS3 edition selector.\n"
+    "[General]\n"
+    "; auto checks the selected edition at launch. 1 forces on, 0 turns off.\n"
+    "; RSX 3DFX mode needs SMOKE.PIX and high-resolution game data.\n"
+    "Emulate3DFX=auto\n"
+    "Hires=auto\n"
+    "; Game frame limit and original physics timing.\n"
+    "FPSLimit=60\n"
+    "PhysicsPerFrame=0\n"
+    "CdCheck=0\n"
+    "GoreCheck=0\n"
+    "\n[Sound]\n"
+    "; Master audio switch and volume multiplier.\n"
+    "Enabled=1\n"
+    "VolumeMultiplier=1.0\n"
+    "; Optional in-game sound options screen.\n"
+    "SoundOptionsScreen=0\n";
+
+/* Exclusive creation only. Never open an existing user's file for writing. */
+static int P49EnsureIni(const char *path) {
+    struct stat st;
+    if (stat(path, &st) == 0) return S_ISREG(st.st_mode) ? 0 : -1;
+    if (errno != ENOENT) return -1;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0) return errno == EEXIST ? 0 : -1;
+    size_t off = 0;
+    while (off < sizeof(p49_defaults)-1) {
+        ssize_t n = write(fd, p49_defaults+off, sizeof(p49_defaults)-1-off);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        off += (size_t)n;
+    }
+    if (close(fd) != 0 || off != sizeof(p49_defaults)-1) {
+        unlink(path);
+        return -1;
+    }
+    return 1;
+}
+#endif
+
 extern br_uint_32 gI_am_cheating;
 extern int gSound_override;
 extern int gSausage_override;
@@ -496,6 +543,20 @@ int Harness_Init(int* argc, char* argv[]) {
 #endif
     }
 
+#ifdef DETHRACE_PLATFORM_PS3
+    if (p49_auto_hires) {
+        gGraf_spec_index = access("DATA/64X48X8/HEADUP.TXT", F_OK) == 0;
+    }
+    if (p49_auto_3dfx) {
+        harness_game_config.opengl_3dfx_mode =
+            gGraf_spec_index && harness_game_info.data_dir_has_3dfx_assets;
+    }
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    PS3_UDP_Log("INI49 3dfx=%d hires=%d auto3dfx=%d autohires=%d\n",
+        (int)harness_game_config.opengl_3dfx_mode, (int)gGraf_spec_index,
+        p49_auto_3dfx, p49_auto_hires);
+#endif
+#endif
 #ifdef DETHRACE_PS3_DIAGNOSTICS
     PS3_UDP_Log("SPLAT02 mode=%d opengl=%d assets3dfx=%d\n",
                 (int)harness_game_info.mode, (int)harness_game_config.opengl_3dfx_mode,
@@ -671,12 +732,18 @@ static int Harness_Ini_Callback(void* user, const char* section, const char* nam
     } else if (MATCH("General", "Windowed")) {
         harness_game_config.start_full_screen = (value[0] == '0');
     } else if (MATCH("General", "Emulate3DFX")) {
+#ifdef DETHRACE_PLATFORM_PS3
+        p49_auto_3dfx = strcmp(value, "auto") == 0;
+#endif
         harness_game_config.opengl_3dfx_mode = (value[0] == '1');
     } else if (MATCH("General", "DefaultGame")) {
         safe_strcpy(harness_game_config.default_game, value);
     } else if (MATCH("General", "BoringMode")) {
         gSausage_override = (value[0] == '1');
     } else if (MATCH("General", "Hires")) {
+#ifdef DETHRACE_PLATFORM_PS3
+        p49_auto_hires = strcmp(value, "auto") == 0;
+#endif
         gGraf_spec_index = (value[0] == '1');
     } else if (MATCH("General", "PhysicsPerFrame")) {
         harness_game_config.physics_per_frame = (value[0] == '1');
@@ -729,6 +796,13 @@ int Harness_ProcessIniFile(void) {
 
 #ifdef DETHRACE_PLATFORM_PS3
     strcpy(path, "/dev_hdd0/game/DTHR00001/USRDIR/dethrace.ini");
+    int p49_state = P49EnsureIni(path);
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    extern void PS3_UDP_Log(const char*, ...);
+    PS3_UDP_Log("INI49 %s %s\n", p49_state > 0 ? "created" :
+        (p49_state == 0 ? "existing" : "create_failed"), path);
+#endif
+    p49_auto_hires = p49_auto_3dfx = (p49_state < 0);
 #else
     if (OS_GetPrefPath(path, "dethrace")) {
         strcpy(path, "./");

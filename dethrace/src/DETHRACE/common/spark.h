@@ -56,6 +56,9 @@ void SetLineModelCols(tU8 pCol);
 
 void ReplaySparks(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_actor* pCamera, tU32 pTime);
 
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_3DFX_PATCH)
+void PS3SparkFrameBegin(void);
+#endif
 void RenderSparks(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_actor* pCamera, br_matrix34* pCamera_to_world, tU32 pTime);
 
 void CreateSingleSpark(tCar_spec* pCar, br_vector3* pPos, br_vector3* pVel);

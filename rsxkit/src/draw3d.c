@@ -44,6 +44,7 @@ extern const u8 rsxkit_lincomb_lerp_vpo[];
 extern const u8 rsxkit_brender_vpo[];
 extern const u8 rsxkit_lincomb0_fpo[];
 extern const u8 rsxkit_lincomb1_fpo[];
+extern const u8 rsxkit_hud565_fpo[];
 extern const u8 rsxkit_lincomb2_fpo[];
 
 /* Constantes del vertex program, en su orden: space, xf[2], k[21], fog,
@@ -99,6 +100,7 @@ static struct {
 	struct vprog prog[3]; /* 0: standard, 1: interpolated, 2: BRender MVP */
 	rsxFragmentProgram *fp[3];
 	u32 fp_offset[3];
+	u32 hud565_offset;
 	rsxFragmentProgram *fp_aff[3];  /* los mismos, con los X_j sin corrección de perspectiva */
 	u32 fp_aff_offset[3];
 	const void *cur_fp;     /* programa cargado (g->fp_3d >= 0): precompilado o de la caché */
@@ -317,6 +319,8 @@ static int init_3d(void)
 		    !rsxkit_fp_upload_affine(d3.fp_aff[i], &d3.fp_aff_offset[i]))
 			return RSXKIT_ENOMEM;
 	}
+	if (!rsxkit_fp_upload((rsxFragmentProgram *)rsxkit_hud565_fpo, &d3.hud565_offset))
+		return RSXKIT_ENOMEM;
 	d3.ready = 1;
 	return RSXKIT_OK;
 }
@@ -650,7 +654,15 @@ static void texture_format(uint8_t fmt, u8 *gcm, u32 *remap)
 			       GCM_TEXTURE_REMAP_TYPE_REMAP, GCM_TEXTURE_REMAP_TYPE_REMAP,     \
 			       GCM_TEXTURE_REMAP_TYPE_REMAP, GCM_TEXTURE_REMAP_TYPE_REMAP)
 	switch (fmt) {
-	case RSXKIT_RGBA5551:
+	case RSXKIT_RGB565:
+        *gcm = GCM_TEXTURE_FORMAT_R5G6B5;
+        *remap = GCM_TEXTURE_REMAP_MODE(GCM_TEXTURE_REMAP_ORDER_XYXY,
+            GCM_TEXTURE_REMAP_COLOR_A, GCM_TEXTURE_REMAP_COLOR_R,
+            GCM_TEXTURE_REMAP_COLOR_G, GCM_TEXTURE_REMAP_COLOR_B,
+            GCM_TEXTURE_REMAP_TYPE_ONE, GCM_TEXTURE_REMAP_TYPE_REMAP,
+            GCM_TEXTURE_REMAP_TYPE_REMAP, GCM_TEXTURE_REMAP_TYPE_REMAP);
+        break;
+    case RSXKIT_RGBA5551:
 		*gcm = GCM_TEXTURE_FORMAT_R5G6B5A1;
 		*remap = REMAP(GCM_TEXTURE_REMAP_COLOR_A, GCM_TEXTURE_REMAP_COLOR_R, GCM_TEXTURE_REMAP_COLOR_G,
 			       GCM_TEXTURE_REMAP_COLOR_B);
@@ -842,8 +854,13 @@ static void draw_triangles(const rsxkit_draw *d, uint32_t first, uint32_t count)
 	const void *want = affine_on ? (const void *)&d3.fp_aff[ntex] : (const void *)d3.fp[ntex];
 	const rsxFragmentProgram *hdr = d3.fp[ntex];
 	u32 offset = affine_on ? d3.fp_aff_offset[ntex] : d3.fp_offset[ntex];
-	if (d->nterms) {
-		rsxkit_fp_desc desc;
+	if (ntex == 1 && d->tex[0].format == RSXKIT_RGB565 &&
+        d->tex[0].remap == RSXKIT_REMAP_HUD565 && !d->nterms) {
+        hdr = (const rsxFragmentProgram *)rsxkit_hud565_fpo;
+        want = hdr;
+        offset = d3.hud565_offset;
+    } else if (d->nterms) {
+        rsxkit_fp_desc desc;
 		memset(&desc, 0, sizeof desc);
 		desc.ntex = (uint8_t)ntex;
 		desc.nterms = d->nterms > RSXKIT_K_TERMS ? RSXKIT_K_TERMS : d->nterms;

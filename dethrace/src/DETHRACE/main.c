@@ -3559,9 +3559,53 @@ cleanup:
 
 #endif
 
+#ifdef DETHRACE_PLATFORM_PS3
+#include <sys/stat.h>
+#include <errno.h>
+#define P47_ROOT "/dev_hdd0/game/DTHR00001/USRDIR/"
+static void P47EnsureGameFolders(void) {
+    static const char *const paths[] = {
+        P47_ROOT "CARMAGEDDON", P47_ROOT "CARMAGEDDON/DATA", P47_ROOT "CARMAGEDDON/MUSIC",
+        P47_ROOT "SPLATPACK", P47_ROOT "SPLATPACK/DATA", P47_ROOT "SPLATPACK/MUSIC"
+    };
+    unsigned int made = 0, kept = 0, failed = 0;
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    extern void PS3_UDP_Log(const char*, ...);
+#endif
+    for (unsigned int i = 0; i < sizeof(paths)/sizeof(paths[0]); ++i) {
+        struct stat st;
+        const char *path = paths[i];
+        if (stat(path, &st) == 0) {
+            if (S_ISDIR(st.st_mode)) {
+                ++kept;
+                continue;
+            }
+        } else if (errno == ENOENT) {
+            if (mkdir(path, 0755) == 0) {
+                ++made;
+                continue;
+            }
+            if (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+                ++kept;
+                continue;
+            }
+        }
+        ++failed;
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+        PS3_UDP_Log("DIR47 unavailable or not a directory: %s\n", path);
+#endif
+    }
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    PS3_UDP_Log("DIR47 created=%u existing=%u errors=%u\n", made, kept, failed);
+#else
+    (void)made; (void)kept; (void)failed;
+#endif
+}
+#undef P47_ROOT
+#endif
+
 int main(int argc, char* argv[]) {
 #ifdef DETHRACE_PS3_DIAGNOSTICS
-    sysSleep(15);
     extern void PS3_UDP_Init(void);
     extern void PS3_UDP_Log(const char*, ...);
     FILE* marker = fopen("/dev_hdd0/game/DTHR00001/USRDIR/MAIN_REACHED.TXT", "w");
@@ -3570,9 +3614,12 @@ int main(int argc, char* argv[]) {
         fclose(marker);
     }
     PS3_UDP_Init();
-    PS3_UDP_Log("Dethrace: MAIN reached\n");
+    PS3_UDP_Log("Dethrace: MAIN reached P45\n");
 #endif
     int result;
+#ifdef DETHRACE_PLATFORM_PS3
+    P47EnsureGameFolders();
+#endif
 
 #ifdef _WIN32
 #if _MSC_VER != 1020

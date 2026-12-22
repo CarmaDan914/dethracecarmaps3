@@ -3,6 +3,27 @@
 #include "harness/trace.h"
 #include "loading.h"
 #include <stdlib.h>
+#ifdef DETHRACE_PLATFORM_PS3
+#include <stdio.h>
+/* Only BRender's private input files use this callback. */
+static unsigned int p42_bytes_read;
+unsigned int P42FastBytes(void);
+unsigned int P42FastBytes(void) { return p42_bytes_read; }
+static int BR_CALLBACK P42GetChar(void *raw) {
+    FILE *stream = (FILE *)raw;
+#if defined(__NEWLIB__) && defined(__sgetc_r)
+    int c = __sgetc_r(_REENT, stream);
+#elif defined(getc_unlocked)
+    int c = getc_unlocked(stream);
+#else
+    return getc(stream);
+#endif
+#if (defined(__NEWLIB__) && defined(__sgetc_r)) || defined(getc_unlocked)
+    if (c != EOF) ++p42_bytes_read;
+    return c;
+#endif
+}
+#endif
 
 // GLOBAL: CARM95 0x000050f020
 br_filesystem gFilesystem = {
@@ -69,7 +90,11 @@ void InstallDRFileCalls(void) {
     gOld_file_system = BrFilesystemSet(temp_system);
     gFilesystem.attributes = gOld_file_system->attributes;
     gFilesystem.eof = gOld_file_system->eof;
+#ifdef DETHRACE_PLATFORM_PS3
+    gFilesystem.getchr = P42GetChar;
+#else
     gFilesystem.getchr = gOld_file_system->getchr;
+#endif
     gFilesystem.putchr = gOld_file_system->putchr;
     gFilesystem.getline = gOld_file_system->getline;
     gFilesystem.putline = gOld_file_system->putline;

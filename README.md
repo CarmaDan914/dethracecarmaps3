@@ -1,3 +1,24 @@
+# Dethrace PS3 v0.5.0 – Performance & Installation Update
+
+[Download v0.5.0](https://github.com/CarmaDan914/dethracecarmaps3/releases/tag/v0.5.0) · [Changelog and installation guide](RELEASE-v0.5.0.md)
+
+This native PS3 port supports Carmageddon and Splat Pack. Supply your own game files. The package includes no game data or music.
+
+## Quick start
+
+1. Back up your game folders, saves and settings. Install the PKG over the previous version without uninstalling it.
+2. Open `/dev_hdd0/game/DTHR00001/USRDIR/` and copy the contents of the original DATA folder into `CARMAGEDDON/DATA/` or `SPLATPACK/DATA/`. Check that `GENERAL.TXT` is directly inside DATA.
+3. For optional music, place your Ogg Vorbis tracks in the matching MUSIC folder alongside DATA. Use the exact names `Track02.ogg` through `Track09.ogg`. Track02.ogg enables music detection.
+4. Launch the game and select an installed edition. The game creates a shared `USRDIR/dethrace.ini` if missing. Existing settings are preserved.
+
+Race loading on one test track dropped from about 15 to 5.55 seconds across development builds. The cockpit view has improved performance. To keep the rear-view mirror stable, live cockpit shake is disabled with the mirror on, and the mirror omits smoke and sparks.
+
+---
+
+## Earlier project documentation (v0.2.1)
+
+For current installation instructions, use the quick start above.
+
 # Dethrace PS3
 
 ## Native Carmageddon port for PlayStation 3

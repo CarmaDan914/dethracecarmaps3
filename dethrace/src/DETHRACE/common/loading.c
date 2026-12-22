@@ -1110,6 +1110,10 @@ void DisposeCar(tCar_spec* pCar_spec, int pOwner) {
         if (pCar_spec->driver == eDriver_local_human) {
             for (i = 0; i < COUNT_OF(pCar_spec->cockpit_images); i++) {
                 if (pCar_spec->cockpit_images[i] != NULL) {
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_3DFX_PATCH)
+                    extern void RSXCockpitInvalidate(void);
+                    RSXCockpitInvalidate();
+#endif
                     BrMemFree(pCar_spec->cockpit_images[i]);
                 }
             }
@@ -1947,6 +1951,12 @@ void LoadCar(char* pCar_name, tDriver pDriver, tCar_spec* pCar_spec, int pOwner,
     if (f == NULL) {
         FatalError(kFatalError_LoadResolutionIndependentFile);
     }
+#ifdef DETHRACE_PLATFORM_PS3
+    /* Only the local driver reads resolution-dependent cockpit data. */
+    h = NULL;
+    if (pDriver == eDriver_local_human)
+#endif
+    {
     PathCat(the_path, gApplication_path, gGraf_specs[gGraf_spec_index].data_dir_name);
     PathCat(the_path, the_path, "CARS");
     PathCat(the_path, the_path, pCar_name);
@@ -1961,6 +1971,7 @@ void LoadCar(char* pCar_name, tDriver pDriver, tCar_spec* pCar_spec, int pOwner,
         if (h == NULL) {
             FatalError(kFatalError_OpenResolutionDependentFile);
         }
+    }
     }
     GetAString(f, s);
     strcpy(pCar_spec->name, s);
@@ -2485,7 +2496,7 @@ void LoadCar(char* pCar_name, tDriver pDriver, tCar_spec* pCar_spec, int pOwner,
         }
     }
     fclose(f);
-    fclose(h);
+    if (h != NULL) fclose(h);
 
 #if DETHRACE_FIX_BUGS
 #define CHECK_BINDING_INDEX(IDX)                                                                                    \
@@ -3091,6 +3102,15 @@ int GetALineAndInterpretCommand(FILE* pF, char** pString_list, int pCount) {
 
 // IDA: int __usercall GetAnInt@<EAX>(FILE *pF@<EAX>)
 // FUNCTION: CARM95 0x00425878
+#ifdef DETHRACE_PLATFORM_PS3
+/* Zero outside race loading. Keep strtok and its delimiter handling intact. */
+unsigned int p46_numbers;
+#define P46_D(s,out) do { if (p46_numbers && (s)) { *(out) = (int)strtol((s), NULL, 10); ++p46_numbers; } else if (!(s) || sscanf((s), "%d", (out)) != 1) *(out) = 0; } while (0)
+#define P46_F(s,out) do { if (p46_numbers && (s)) { *(out) = strtof((s), NULL); ++p46_numbers; } else if (!(s) || sscanf((s), "%f", (out)) != 1) *(out) = 0.0f; } while (0)
+#else
+#define P46_D(s,out) sscanf((s), "%d", (out))
+#define P46_F(s,out) sscanf((s), "%f", (out))
+#endif
 int GetAnInt(FILE* pF) {
     char s[256];
     char* str;
@@ -3098,7 +3118,7 @@ int GetAnInt(FILE* pF) {
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
-    sscanf(str, "%d", &result);
+    P46_D(str, &result);
     return result;
 }
 
@@ -3111,7 +3131,7 @@ float GetAFloat(FILE* pF) {
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
-    sscanf(str, "%f", &result);
+    P46_F(str, &result);
     return result;
 }
 
@@ -3123,7 +3143,7 @@ float GetAFloatPercent(FILE* pF) {
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
-    sscanf(str, "%f", &result);
+    P46_F(str, &result);
     return result / 100.f;
 }
 
@@ -3135,9 +3155,9 @@ void GetPairOfFloats(FILE* pF, float* pF1, float* pF2) {
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
-    sscanf(str, "%f", pF1);
+    P46_F(str, pF1);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%f", pF2);
+    P46_F(str, pF2);
 }
 
 // IDA: void __usercall GetThreeFloats(FILE *pF@<EAX>, float *pF1@<EDX>, float *pF2@<EBX>, float *pF3@<ECX>)
@@ -3148,11 +3168,11 @@ void GetThreeFloats(FILE* pF, float* pF1, float* pF2, float* pF3) {
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
-    sscanf(str, "%f", pF1);
+    P46_F(str, pF1);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%f", pF2);
+    P46_F(str, pF2);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%f", pF3);
+    P46_F(str, pF3);
 }
 
 // IDA: void __usercall GetPairOfInts(FILE *pF@<EAX>, int *pF1@<EDX>, int *pF2@<EBX>)
@@ -3163,9 +3183,9 @@ void GetPairOfInts(FILE* pF, int* pF1, int* pF2) {
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
-    sscanf(str, "%d", pF1);
+    P46_D(str, pF1);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%d", pF2);
+    P46_D(str, pF2);
 }
 
 // IDA: void __usercall GetThreeInts(FILE *pF@<EAX>, int *pF1@<EDX>, int *pF2@<EBX>, int *pF3@<ECX>)
@@ -3176,11 +3196,11 @@ void GetThreeInts(FILE* pF, int* pF1, int* pF2, int* pF3) {
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
-    sscanf(str, "%d", pF1);
+    P46_D(str, pF1);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%d", pF2);
+    P46_D(str, pF2);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%d", pF3);
+    P46_D(str, pF3);
 }
 
 // IDA: void __usercall GetThreeIntsAndAString(FILE *pF@<EAX>, int *pF1@<EDX>, int *pF2@<EBX>, int *pF3@<ECX>, char *pS)
@@ -3190,11 +3210,11 @@ void GetThreeIntsAndAString(FILE* pF, int* pF1, int* pF2, int* pF3, char* pS) {
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
-    sscanf(str, "%d", pF1);
+    P46_D(str, pF1);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%d", pF2);
+    P46_D(str, pF2);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%d", pF3);
+    P46_D(str, pF3);
     str = strtok(NULL, "\t ,/");
     strcpy(pS, str);
 }
@@ -3207,13 +3227,13 @@ void GetFourInts(FILE* pF, int* pF1, int* pF2, int* pF3, int* pF4) {
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
-    sscanf(str, "%d", pF1);
+    P46_D(str, pF1);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%d", pF2);
+    P46_D(str, pF2);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%d", pF3);
+    P46_D(str, pF3);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%d", pF4);
+    P46_D(str, pF4);
 }
 
 // IDA: br_scalar __usercall GetAScalar@<ST0>(FILE *pF@<EAX>)
@@ -3247,18 +3267,21 @@ void GetFourScalars(FILE* pF, br_scalar* pF1, br_scalar* pF2, br_scalar* pF3, br
 
     GetALineAndDontArgue(pF, s);
     str = strtok(s, "\t ,/");
-    sscanf(str, "%f", &f1);
+    P46_F(str, &f1);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%f", &f2);
+    P46_F(str, &f2);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%f", &f3);
+    P46_F(str, &f3);
     str = strtok(NULL, "\t ,/");
-    sscanf(str, "%f", &f4);
+    P46_F(str, &f4);
     *pF1 = f1;
     *pF2 = f2;
     *pF3 = f3;
     *pF4 = f4;
 }
+#undef P46_D
+#undef P46_F
+
 
 // IDA: void __usercall GetFiveScalars(FILE *pF@<EAX>, br_scalar *pF1@<EDX>, br_scalar *pF2@<EBX>, br_scalar *pF3@<ECX>, br_scalar *pF4, br_scalar *pF5)
 void GetFiveScalars(FILE* pF, br_scalar* pF1, br_scalar* pF2, br_scalar* pF3, br_scalar* pF4, br_scalar* pF5) {
@@ -3345,11 +3368,18 @@ void AboutToLoadFirstCar(void) {
 // FUNCTION: CARM95 0x0042625a
 void LoadOpponentsCars(tRace_info* pRace_info) {
     int i;
-
+#ifdef DETHRACE_PLATFORM_PS3
+    extern int PDGetTotalTime(void);
+    extern void PS3_UDP_Log(const char*, ...);
+    unsigned int p44_cars = 0, p44_max = 0, p44_n = 0;
+#endif
     gGroove_funk_offset = GROOVE_FUNK_MAX_PER_CAR;
     for (i = 0; i < pRace_info->number_of_racers; i++) {
         PossibleService();
         if (pRace_info->opponent_list[i].index >= 0) {
+#ifdef DETHRACE_PLATFORM_PS3
+            unsigned int p44_start = PDGetTotalTime();
+#endif
             pRace_info->opponent_list[i].car_spec = BrMemAllocate(sizeof(tCar_spec), kMem_oppo_car_spec);
             LoadCar(
                 gOpponents[pRace_info->opponent_list[i].index].car_file_name,
@@ -3358,9 +3388,22 @@ void LoadOpponentsCars(tRace_info* pRace_info) {
                 pRace_info->opponent_list[i].index,
                 gOpponents[pRace_info->opponent_list[i].index].name,
                 &gTheir_cars_storage_space);
+#ifdef DETHRACE_PLATFORM_PS3
+            unsigned int p44_elapsed = (unsigned int)PDGetTotalTime() - p44_start;
+            p44_cars += p44_elapsed;
+            if (p44_elapsed > p44_max) p44_max = p44_elapsed;
+            ++p44_n;
+#endif
         }
     }
+#ifdef DETHRACE_PLATFORM_PS3
+    unsigned int p44_tex = PDGetTotalTime();
+#endif
     SetCarStorageTexturingLevel(&gTheir_cars_storage_space, GetCarTexturingLevel(), eCTL_full);
+#ifdef DETHRACE_PLATFORM_PS3
+    PS3_UDP_Log("LOAD44 opponents=%u cars_ms=%u slowest_ms=%u texturing_ms=%u\n",
+        p44_n,p44_cars,p44_max,(unsigned int)PDGetTotalTime()-p44_tex);
+#endif
 }
 
 // IDA: void __usercall DisposeOpponentsCars(tRace_info *pRace_info@<EAX>)

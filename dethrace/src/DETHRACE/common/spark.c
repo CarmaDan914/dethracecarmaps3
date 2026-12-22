@@ -459,6 +459,75 @@ void ReplaySparks(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_ac
 
 // IDA: void __usercall RenderSparks(br_pixelmap *pRender_screen@<EAX>, br_pixelmap *pDepth_buffer@<EDX>, br_actor *pCamera@<EBX>, br_matrix34 *pCamera_to_world@<ECX>, tU32 pTime)
 // FUNCTION: CARM95 0x0046636c
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_3DFX_PATCH)
+/* A second camera must not advance physics, RNG or replay recording. */
+static struct {
+    br_vector3 start, end;
+    tU8 colour;
+} p29_lines[COUNT_OF(gSparks)];
+static unsigned p29_count;
+static int p29_ready;
+/* Keep the world-space smoke as drawn, before decay and expiry. */
+static struct {
+    br_vector3 pos;
+    br_scalar radius, strength, aspect;
+    br_pixelmap *shade;
+} p30_smoke[COUNT_OF(gSmoke)];
+static unsigned p30_count;
+static int p30_ready;
+
+
+void PS3SparkFrameBegin(void) {
+    p29_count = 0;
+    p30_count = 0;
+    p30_ready = 0;
+    p29_ready = 0;
+}
+#endif
+
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_3DFX_PATCH)
+/* Camera-space rejection only. Keep crossing segments and leave room
+ * for the small third vertex added by DrawLine3DThroughBRender. */
+static int p36_hidden(const br_vector3 *a, const br_vector3 *b, const br_pixelmap *screen) {
+    const br_camera *cam = gSpark_cam;
+    if (!cam || cam->type != BR_CAMERA_PERSPECTIVE_FOV ||
+        cam->hither_z <= 0 || cam->yon_z <= cam->hither_z ||
+        screen->width < 2 || screen->height < 2) return 0;
+    float za = -a->v[2], zb = -b->v[2];
+    if (za < cam->hither_z - 0.002f && zb < cam->hither_z - 0.002f) return 1;
+    if (za > cam->yon_z + 0.002f && zb > cam->yon_z + 0.002f) return 1;
+    if (za <= cam->hither_z || zb <= cam->hither_z) return 0;
+    for (int k = 0; k < 2; ++k) {
+        int half_size = (k ? screen->height : screen->width) / 2;
+        float origin = k ? screen->origin_y : screen->origin_x;
+        float limit = half_size + fabsf(origin - half_size) + 4.0f;
+        float scale = fabsf(gCameraToScreen.m[k][k]);
+        float x = a->v[k] * scale, y = b->v[k] * scale;
+        float pad = (scale + limit) * 0.002f;
+        float u = za * limit + pad, v = zb * limit + pad;
+        if ((x > u && y > v) || (x < -u && y < -v)) return 1;
+    }
+    return 0;
+}
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+static unsigned p36_total[2], p36_skipped[2];
+void PS3SparkReport36(void) {
+    extern void PS3_UDP_Log(const char *, ...);
+    PS3_UDP_Log("SPARK36: main=%u main_skip=%u mirror=%u mirror_skip=%u /60\n",
+        p36_total[0], p36_skipped[0], p36_total[1], p36_skipped[1]);
+    p36_total[0] = p36_total[1] = p36_skipped[0] = p36_skipped[1] = 0;
+}
+#endif
+static int p36_skip(const br_vector3 *a, const br_vector3 *b, const br_pixelmap *screen) {
+    int hidden = p36_hidden(a, b, screen);
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+    ++p36_total[!!gRendering_mirror];
+    if (hidden) ++p36_skipped[!!gRendering_mirror];
+#endif
+    return hidden;
+}
+#endif
+
 void RenderSparks(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_actor* pCamera, br_matrix34* pCamera_to_world, tU32 pTime) {
     int i;
     int time;
@@ -472,6 +541,37 @@ void RenderSparks(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_ac
     gSpark_cam = pCamera->type_data;
     SetWorldToScreen(pRender_screen);
 
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_3DFX_PATCH)
+    if (!gRendering_mirror && !gAction_replay_mode) {
+        p29_count = 0;
+        p29_ready = 1;
+    }
+    if (gRendering_mirror && p29_ready && !gAction_replay_mode) {
+        if (!p29_count) return;
+        if (gNo_2d_effects) {
+            BrActorRemove(gLine_actor);
+            BrActorAdd(pCamera, gLine_actor);
+        }
+        for (unsigned j = 0; j < p29_count; ++j) {
+            BrVector3Sub(&tv, &p29_lines[j].start, (br_vector3*)pCamera_to_world->m[3]);
+            BrMatrix34TApplyV(&p, &tv, pCamera_to_world);
+            BrVector3Sub(&tv, &p29_lines[j].end, (br_vector3*)pCamera_to_world->m[3]);
+            BrMatrix34TApplyV(&o, &tv, pCamera_to_world);
+            if (gNo_2d_effects) {
+                if (p36_skip(&o, &p, pRender_screen))
+                    continue;
+                SetLineModelCols(p29_lines[j].colour);
+            }
+            DrawLine3D(&o, &p, pRender_screen, pDepth_buffer,
+                p29_lines[j].colour ? gFog_shade_table : gAcid_shade_table);
+        }
+        if (gNo_2d_effects) {
+            BrActorRemove(gLine_actor);
+            BrActorAdd(gDont_render_actor, gLine_actor);
+        }
+        return;
+    }
+#endif
     if (!gSpark_flags) {
         return;
     }
@@ -538,6 +638,14 @@ void RenderSparks(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_ac
         }
         AddSparkToPipingSession(i + (gSparks[i].colour << 8), &new_pos, &gSparks[i].length);
         BrVector3Add(&pos, &gSparks[i].length, &new_pos);
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_3DFX_PATCH)
+        if (!gRendering_mirror && gMirror_on__graphics && p29_count < COUNT_OF(gSparks)) {
+            p29_lines[p29_count].start = new_pos;
+            p29_lines[p29_count].end = pos;
+            p29_lines[p29_count].colour = gSparks[i].colour;
+            ++p29_count;
+        }
+#endif
         BrVector3Sub(&tv, &new_pos, (br_vector3*)gCamera_to_world.m[3]);
         BrMatrix34TApplyV(&p, &tv, &gCamera_to_world);
         BrVector3Sub(&tv, &pos, (br_vector3*)gCamera_to_world.m[3]);
@@ -551,6 +659,9 @@ void RenderSparks(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_ac
         BrVector3Scale(&gSparks[i].v, &gSparks[i].v, ts);
 #ifdef DETHRACE_3DFX_PATCH
         if (gNo_2d_effects) {
+#ifdef DETHRACE_PLATFORM_PS3
+            if (p36_skip(&o, &p, pRender_screen)) continue;
+#endif
             SetLineModelCols(gSparks[i].colour);
         }
 #endif
@@ -1262,6 +1373,32 @@ int CmpSmokeZ(const void* p1, const void* p2) {
 }
 
 // IDA: void __cdecl RenderRecordedSmokeCircles()
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_PS3_DIAGNOSTICS)
+static unsigned p35_side[2];
+static unsigned p34_culled[2], p34_drawn[2], p34_reused[2];
+void PS3SmokeReport34(void) {
+    extern void PS3_UDP_Log(const char *, ...);
+    PS3_UDP_Log("SMOKE34: main=%u skipped=%u reused=%u mirror=%u skipped=%u reused=%u /60\n",
+        p34_drawn[0], p34_culled[0], p34_reused[0],
+        p34_drawn[1], p34_culled[1], p34_reused[1]);
+    PS3_UDP_Log("SIDE35: main=%u mirror=%u /60\n", p35_side[0], p35_side[1]);
+    p35_side[0] = p35_side[1] = 0;
+    for (int j=0; j<2; ++j) p34_culled[j] = p34_drawn[j] = p34_reused[j] = 0;
+}
+#endif
+#ifdef DETHRACE_PLATFORM_PS3
+static const br_camera *p34_camera;
+static float p35_sx, p35_sy, p35_xlimit, p35_ylimit;
+static int p35_outside(const tBRender_smoke *sm) {
+    if (p35_sx <= 0 || p35_sy <= 0 || sm->aspect <= 0 || sm->pos.v[2] >= 0)
+        return 0;
+    float x = fabsf(sm->pos.v[0]) - fabsf(sm->r);
+    float y = fabsf(sm->pos.v[1]) - fabsf(sm->r / sm->aspect);
+    return x * p35_sx > -sm->pos.v[2] * p35_xlimit ||
+           y * p35_sy > -sm->pos.v[2] * p35_ylimit;
+}
+
+#endif
 void RenderRecordedSmokeCircles(void) {
     int i;
     tBRender_smoke* smoke;
@@ -1269,16 +1406,48 @@ void RenderRecordedSmokeCircles(void) {
     tU8 grn;
     tU8 blu;
 
+#ifdef DETHRACE_PLATFORM_PS3
+    int have_colour = 0;
+    br_colour last_colour = 0;
+#endif
     BrQsort(gBR_smoke_pointers, gN_BR_smoke_structs, sizeof(void*), CmpSmokeZ);
 
     for (i = 0; i < gN_BR_smoke_structs; i++) {
         smoke = gBR_smoke_pointers[i];
+#ifdef DETHRACE_PLATFORM_PS3
+        /* The four vertices have local z=0. Translation is in camera
+         * space, so reject only complete quads outside the depth range. */
+        const br_camera *cam34 = p34_camera;
+        if (!gAction_replay_mode && cam34 && cam34->hither_z > 0 &&
+            cam34->yon_z > cam34->hither_z &&
+            (-smoke->pos.v[2] < cam34->hither_z - 0.001f ||
+             -smoke->pos.v[2] > cam34->yon_z + 0.001f)) {
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+            ++p34_culled[!!gRendering_mirror];
+#endif
+            continue;
+        }
+        if (!gAction_replay_mode && p35_outside(smoke)) {
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+            ++p35_side[!!gRendering_mirror];
+#endif
+            continue;
+        }
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+        ++p34_drawn[!!gRendering_mirror];
+#endif
+#endif
         BrVector3Copy(&gBlend_actor->t.t.translate.t, &smoke->pos);
         gBlend_actor->t.t.mat.m[0][0] = smoke->r;
         gBlend_actor->t.t.mat.m[1][1] = smoke->r / smoke->aspect;
         gBlend_material->extra_prim[1].v.x = BrFloatToFixed(smoke->strength * 150.0f);
         BrMaterialUpdate(gBlend_material, BR_MATU_EXTRA_PRIM);
 
+#ifdef DETHRACE_PLATFORM_PS3
+        if (!have_colour || last_colour != smoke->col) {
+            last_colour = smoke->col;
+            have_colour = 1;
+#endif
         red = BR_RED(smoke->col);
         grn = BR_GRN(smoke->col);
         blu = BR_BLU(smoke->col);
@@ -1295,6 +1464,12 @@ void RenderRecordedSmokeCircles(void) {
         gBlend_model->vertices[3].grn = grn;
         gBlend_model->vertices[3].blu = blu;
         BrModelUpdate(gBlend_model, BR_MODU_VERTEX_COLOURS);
+#ifdef DETHRACE_PLATFORM_PS3
+        }
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+        else ++p34_reused[!!gRendering_mirror];
+#endif
+#endif
         BrZbSceneRenderAdd(gBlend_actor);
     }
 }
@@ -1475,6 +1650,22 @@ void RenderSmoke(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_act
     gSmoke_camera_to_world = *pCamera_to_world;
 #endif
 
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_3DFX_PATCH)
+    p34_camera = (const br_camera *)pCamera->type_data;
+    p35_sx = p35_sy = 0;
+#ifdef DETHRACE_FIX_BUGS
+    /* SetWorldToScreen uses pixel units. Include the absolute viewport
+     * offset on both sides, plus four pixels to cover rounding. */
+    if (p34_camera && p34_camera->type == BR_CAMERA_PERSPECTIVE_FOV &&
+        pRender_screen->width > 1 && pRender_screen->height > 1) {
+        int hw = pRender_screen->width / 2, hh = pRender_screen->height / 2;
+        p35_sx = fabsf(gCameraToScreen.m[0][0]);
+        p35_sy = fabsf(gCameraToScreen.m[1][1]);
+        p35_xlimit = hw + fabsf((float)pRender_screen->origin_x - hw) + 4;
+        p35_ylimit = hh + fabsf((float)pRender_screen->origin_y - hh) + 4;
+    }
+#endif
+#endif
     BrVector3Set(&tv, 0, 0, 0);
     not_lonely = 0;
 #ifdef DETHRACE_3DFX_PATCH
@@ -1487,6 +1678,24 @@ void RenderSmoke(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_act
 #endif
     DrawTheGlow(pRender_screen, pDepth_buffer, pCamera);
 
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_3DFX_PATCH)
+    if (gNo_2d_effects && !gAction_replay_mode) {
+        if (!gRendering_mirror) {
+            p30_count = 0;
+            p30_ready = gMirror_on__graphics;
+        } else if (p30_ready) {
+            for (unsigned j = 0; j < p30_count; ++j) {
+                if (gN_BR_smoke_structs >= COUNT_OF(gBR_smoke_structs)) break;
+                RecordSmokeCircle(&p30_smoke[j].pos, p30_smoke[j].radius,
+                    p30_smoke[j].strength, p30_smoke[j].shade, p30_smoke[j].aspect);
+            }
+            if (gN_BR_smoke_structs) RenderRecordedSmokeCircles();
+            BrActorRemove(gBlend_actor);
+            BrActorAdd(gDont_render_actor, gBlend_actor);
+            return;
+        }
+    }
+#endif
     if (gSmoke_flags == 0) {
 #ifdef DETHRACE_3DFX_PATCH
         if (gNo_2d_effects) {
@@ -1551,6 +1760,17 @@ void RenderSmoke(br_pixelmap* pRender_screen, br_pixelmap* pDepth_buffer, br_act
             gSmoke[i].strength = gSmoke[i].strength / 2.0f;
         }
         aspect = (gSmoke[i].radius - 0.05f) / 0.25f * 0.5 + 1.0;
+#if defined(DETHRACE_PLATFORM_PS3) && defined(DETHRACE_3DFX_PATCH)
+        if (p30_ready && !gRendering_mirror && p30_count < COUNT_OF(gSmoke)) {
+            p30_smoke[p30_count].pos = gSmoke[i].pos;
+            p30_smoke[p30_count].radius = (gSmoke[i].type & 0x10)
+                ? gSmoke[i].radius / aspect : gSmoke[i].radius;
+            p30_smoke[p30_count].strength = gSmoke[i].strength;
+            p30_smoke[p30_count].aspect = (gSmoke[i].type & 0x10) ? 1.0f : aspect;
+            p30_smoke[p30_count].shade = gShade_list[gSmoke[i].type & 0xf];
+            ++p30_count;
+        }
+#endif
         if ((gSmoke[i].type & 0x10) != 0) {
             SmokeCircle3D(&gSmoke[i].pos, gSmoke[i].radius / aspect, gSmoke[i].strength, 1.0, pRender_screen, pDepth_buffer, gShade_list[gSmoke[i].type & 0xf], pCamera);
         } else {

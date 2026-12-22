@@ -611,7 +611,7 @@ int PS3_SelectGame(void)
         }
         rsxkit_fill(&canvas, 48, 640, 1184, 1, 0x656870);
         rsxkit_text_draw(&canvas, 48, 666, "X PLAY    < > SELECT    O EXIT", 0, 0xc5c8ce, 2);
-        rsxkit_text_draw(&canvas, 1136, 666, "v0.2.1", 0, 0xc5c8ce, 2);
+        rsxkit_text_draw(&canvas, 1136, 666, "v0.5.0", 0, 0xc5c8ce, 2);
         if (rsxkit_fb_upload(menu_fb, menu_pixels, 1280, 720, 1280 * 4, RSXKIT_XRGB8888) != 0)
             break;
         rsxkit_frame_begin(0);

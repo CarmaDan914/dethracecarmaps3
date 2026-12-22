@@ -477,6 +477,7 @@ void rsxkit_screen_texture_invalidate(void);
 typedef enum rsxkit_remap {
 	RSXKIT_REMAP_NONE,
 	RSXKIT_REMAP_RRRR,
+	RSXKIT_REMAP_HUD565, /* single nearest texture, 0xf81f alpha key */
 } rsxkit_remap;
 
 typedef enum rsxkit_blend {

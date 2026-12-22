@@ -2647,6 +2647,53 @@ int GetPedPosition(int pIndex, br_vector3* pPos) {
     }
 }
 
+#ifdef DETHRACE_PLATFORM_PS3
+/* Only valid for the open pedestrian definition file of this race. */
+extern void PS3_UDP_Log(const char*, ...);
+static struct {
+    FILE *file;
+    struct { int ref; long pos; } entries[512];
+    unsigned int count, hits, resumes, scans, fallback, lookup_ms;
+    long frontier;
+} p43;
+
+static void P43Seek(FILE *file, int ref) {
+    unsigned int i;
+    if (p43.file == file) {
+        for (i = 0; i < p43.count; ++i) {
+            if (p43.entries[i].ref != ref) continue;
+            if (fseek(file, p43.entries[i].pos, SEEK_SET) == 0) {
+                ++p43.hits;
+                return;
+            }
+            break;
+        }
+        /* Resume only if every preceding header was indexed. */
+        if (i == p43.count && p43.count && p43.count < 512 &&
+            fseek(file, p43.frontier, SEEK_SET) == 0) {
+            ++p43.resumes;
+            return;
+        }
+        ++p43.fallback;
+    }
+    rewind(file);
+}
+
+static void P43Remember(FILE *file, int ref, long pos) {
+    if (file != p43.file) return;
+    ++p43.scans;
+    if (pos < 0) {
+        p43.file = NULL;
+        return;
+    }
+    if (p43.count && pos <= p43.frontier) return;
+    if (p43.count == 512) return;
+    p43.entries[p43.count].ref = ref;
+    p43.entries[p43.count].pos = pos;
+    p43.frontier = pos;
+    ++p43.count;
+}
+#endif
 // IDA: void __usercall CreatePedestrian(FILE *pG@<EAX>, tPedestrian_instruction *pInstructions@<EDX>, int pInstruc_count@<EBX>, int pInit_instruc@<ECX>, int pRef_num, int pForce_read)
 // FUNCTION: CARM95 0x0045cb28
 void CreatePedestrian(FILE* pG, tPedestrian_instruction* pInstructions, int pInstruc_count, int pInit_instruc, int pRef_num, int pForce_read) {
@@ -2697,11 +2744,22 @@ void CreatePedestrian(FILE* pG, tPedestrian_instruction* pInstructions, int pIns
     BrActorAdd(gDont_render_actor, the_pedestrian->actor);
     the_pedestrian->actor->model = gPed_model;
     if (!the_pedestrian->cloned) {
+#ifdef DETHRACE_PLATFORM_PS3
+        unsigned int p43_begin = PDGetTotalTime();
+        P43Seek(pG, the_pedestrian->ref_number);
+#else
         rewind(pG);
+#endif
         do {
+#ifdef DETHRACE_PLATFORM_PS3
+            long p43_pos = p43.file == pG ? ftell(pG) : -1;
+#endif
             GetALineAndDontArgue(pG, s2);
             str2 = strtok(s2, "\t ,/");
             sscanf(str2, "%d", &the_ref);
+#ifdef DETHRACE_PLATFORM_PS3
+            P43Remember(pG, the_ref, p43_pos);
+#endif
             if (the_pedestrian->ref_number != the_ref) {
                 do {
                     PossibleService();
@@ -2716,6 +2774,9 @@ void CreatePedestrian(FILE* pG, tPedestrian_instruction* pInstructions, int pIns
                 } while (strcmp(s2, "NEXT PEDESTRIAN") != 0);
             }
         } while (the_pedestrian->ref_number != the_ref);
+#ifdef DETHRACE_PLATFORM_PS3
+        p43.lookup_ms += (unsigned int)PDGetTotalTime() - p43_begin;
+#endif
 
         temp_float1 = GetAFloat(pG);
         the_pedestrian->height = temp_float1;
@@ -2969,6 +3030,11 @@ void LoadInPedestrians(FILE* pF, int pSubs_count, tPed_subs* pSubs_array) {
     if (g == NULL) {
         FatalError(kFatalError_OpenPedestrianFile);
     }
+#ifdef DETHRACE_PLATFORM_PS3
+    memset(&p43, 0, sizeof(p43));
+    p43.file = g;
+    unsigned int p43_start = PDGetTotalTime();
+#endif
     gPed_count = 0;
     gLast_ped_splat_time = 0;
     ped_count = GetAnInt(pF);
@@ -3091,6 +3157,12 @@ void LoadInPedestrians(FILE* pF, int pSubs_count, tPed_subs* pSubs_array) {
             }
         }
     }
+#ifdef DETHRACE_PLATFORM_PS3
+    p43.file = NULL;
+    PS3_UDP_Log("LOAD43 peds=%d indexed=%u hits=%u resumes=%u scans=%u rewinds=%u lookup=%u loop=%u ms\n",
+        gPed_count, p43.count, p43.hits, p43.resumes, p43.scans, p43.fallback,
+        p43.lookup_ms, (unsigned int)PDGetTotalTime()-p43_start);
+#endif
     fclose(g);
     if (duplicates_found) {
         WriteOutPeds();

@@ -553,8 +553,29 @@ void DoGame(void) {
             }
         } else {
             PrintMemoryDump(0, "AFTER START RACE SCREEN");
+#ifdef DETHRACE_PLATFORM_PS3
+            extern int PDGetTotalTime(void);
+            extern void PS3_UDP_Log(const char*, ...);
+            extern void P41LoadStart(void);
+            extern void P41LoadEnd(void);
+            unsigned int p41_start = PDGetTotalTime();
+            PS3_UDP_Log("LOAD41 begin\n");
+#endif
             DoNewGameAnimation();
+#ifdef DETHRACE_PLATFORM_PS3
+            extern int p46_loading_fade_ms;
+            extern unsigned int p46_numbers;
+            p46_loading_fade_ms = 80;
+#endif
             StartLoadingScreen();
+#ifdef DETHRACE_PLATFORM_PS3
+            p46_loading_fade_ms = 500;
+            p46_numbers = 1;
+#endif
+#ifdef DETHRACE_PLATFORM_PS3
+            unsigned int p41_cars = PDGetTotalTime();
+            P41LoadStart();
+#endif
             if (gNet_mode == eNet_mode_none) {
                 LoadOpponentsCars(&gCurrent_race);
             } else {
@@ -565,7 +586,18 @@ void DoGame(void) {
                 }
             }
             PrintMemoryDump(0, "AFTER LOADING OPPONENTS IN");
+#ifdef DETHRACE_PLATFORM_PS3
+            unsigned int p41_init = PDGetTotalTime();
+#endif
             InitRace();
+#ifdef DETHRACE_PLATFORM_PS3
+            unsigned int p41_done = PDGetTotalTime();
+            P41LoadEnd();
+            PS3_UDP_Log("LOAD46 fade_ms=80 numbers=%u\n", p46_numbers-1);
+            p46_numbers = 0;
+            PS3_UDP_Log("LOAD41 intro=%u opponents=%u init_incl_track=%u total=%u ms\n",
+                p41_cars-p41_start, p41_init-p41_cars, p41_done-p41_init, p41_done-p41_start);
+#endif
             if (gNet_mode_of_last_game != gNet_mode) {
                 gProgram_state.prog_status = eProg_idling;
             } else {

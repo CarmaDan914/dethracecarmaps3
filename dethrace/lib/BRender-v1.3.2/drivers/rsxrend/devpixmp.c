@@ -5,6 +5,8 @@
  * - Cleanup dangling pointers when a back/depth buffer is destroyed.
  */
 
+#include <rsx/rsx.h>
+#include <rsx/mm.h>
 #include "brassert.h"
 #include "drv.h"
 #include <string.h>
@@ -76,12 +78,26 @@ static br_error recreate_renderbuffers(br_device_pixelmap* self) {
     return BRE_OK;
 }
 
+/* P31: retain one immutable dashboard layer in the existing upload ring.
+ * Each submission updates its fence before the slot can be recycled. */
+static struct {
+    br_device_pixelmap *owner, *capture;
+    const void *image;
+    int x, y;
+    uint32_t w, h, slot;
+    rsxkit_draw draw;
+} p31;
+void RSXCockpitInvalidate(void) {
+    memset(&p31, 0, sizeof(p31));
+}
+
 static br_error release_rsx_hud(br_device_pixelmap* self) {
 
     if (self->use_type != BRT_OFFSCREEN ||
         self->sub_pixelmap)
         return BRE_OK;
 
+    if (p31.owner == self || p31.capture == self) RSXCockpitInvalidate();
     if (self->asBack.rsx_hud_mem) {
 
         if (rsxkit_unmap_main(self->asBack.rsx_hud_mem)
@@ -886,6 +902,8 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, rectangleFill)(
                 row[x + i] = c;
         }
 
+        extern void RSXHUDRect(br_pixelmap *, int, int, int, int);
+        RSXHUDRect((br_pixelmap *)owner, x, y, rr.w, rr.h);
         owner->asBack.possiblyDirty = 1;
 
         return BRE_OK;
@@ -1078,7 +1096,10 @@ static br_error rsx_upload_rectangle(
             return err;
     }
 
-    uint32_t pitch = ((uint32_t)w * 4u + 63u) & ~63u;
+    const int p32_key = (src->pm_copy_function & BR_PMCOPY_SRC_KEYED) != 0;
+    const int p32_native = src->pm_type == BR_PMT_RGB_565 &&
+        (!p32_key || (src->pm_src_key.low == 0xf81f && src->pm_src_key.high == 0xf81f));
+    uint32_t pitch = ((uint32_t)w * (p32_native ? 2u : 4u) + 63u) & ~63u;
 
     uint32_t vb_pos =
         (pitch * (uint32_t)h + 127u) & ~127u;
@@ -1115,6 +1136,16 @@ static br_error rsx_upload_rectangle(
             (const uint8_t*)src->pm_pixels +
             iy * (int)src->pm_row_bytes;
 
+        if (p32_native) {
+            uint8_t *row = mem + y * pitch;
+            if (sr->w == w) {
+                memcpy(row, in + sx * 2, (size_t)w * 2u);
+            } else {
+                for (int x = 0; x < w; ++x)
+                    memcpy(row + x * 2, in + (sx + x * sr->w / w) * 2, 2);
+            }
+            continue;
+        }
         uint32_t* out =
             (uint32_t*)(mem + y * pitch);
 
@@ -1239,7 +1270,8 @@ static br_error rsx_upload_rectangle(
     draw.tex[0].width = w;
     draw.tex[0].height = h;
     draw.tex[0].location = RSXKIT_MEM_MAIN;
-    draw.tex[0].format = RSXKIT_RGBA8888;
+    draw.tex[0].format = p32_native ? RSXKIT_RGB565 : RSXKIT_RGBA8888;
+    if (p32_native && keyed) draw.tex[0].remap = RSXKIT_REMAP_HUD565;
     draw.tex[0].wrap_s = RSXKIT_WRAP_CLAMP;
     draw.tex[0].wrap_t = RSXKIT_WRAP_CLAMP;
     draw.tex[0].filter = RSXKIT_FILTER_NEAREST;
@@ -1728,7 +1760,8 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, allocateSub)(
 extern void PS3_UDP_Log(const char*, ...);
 #ifdef DETHRACE_PS3_DIAGNOSTICS
 static uint64_t p08_scan, p08_wait, p08_convert, p08_submit, p08_clear;
-static unsigned p08_scans, p08_empty;
+static unsigned p08_scans, p08_empty, p18_tracked;
+static uint64_t p19_previous;
 static uint64_t p08_us(void) {
     uint64_t sec, nsec;
     sysGetCurrentTime(&sec, &nsec);
@@ -1736,10 +1769,17 @@ static uint64_t p08_us(void) {
 }
 void RSXPerf08Report(void) {
 #ifdef DETHRACE_PS3_DIAGNOSTICS
-    PS3_UDP_Log("OVERLAY08: scans=%u empty=%u scan=%.2f wait=%.2f convert=%.2f submit=%.2f clear=%.2f ms/frame\n",
+    PS3_UDP_Log("OVERLAY08: scans=%u empty=%u scan=%.2f wait=%.2f copy565=%.2f submit=%.2f clear=%.2f ms/frame\n",
         p08_scans, p08_empty, p08_scan/60000.0, p08_wait/60000.0,
         p08_convert/60000.0, p08_submit/60000.0, p08_clear/60000.0);
 #endif
+    uint64_t now = p08_us();
+    double frame_ms = p19_previous && now > p19_previous
+        ? (now - p19_previous) / 60000.0 : 0.0;
+    PS3_UDP_Log("HUD32: rgb565=1 frame=%.3f tracked=%u overlay=%.3f ms/frame\n", frame_ms, p18_tracked,
+        (p08_scan + p08_wait + p08_convert + p08_submit + p08_clear) / 60000.0);
+    p18_tracked = 0;
+    p19_previous = now;
     p08_scan = p08_wait = p08_convert = p08_submit = p08_clear = 0;
     p08_scans = p08_empty = 0;
 }
@@ -1750,6 +1790,9 @@ void RSXPerf08Report(void) {
  * Unknown writes retain the original full scan. */
 static br_device_pixelmap *p13_owner;
 static int p13_unknown, p13_top, p13_bottom;
+/* P17: track disjoint dirty rows within the audited HUD scope. */
+static uint8_t p17_rows[4096];
+static uint16_t p18_left[4096], p18_right[4096];
 
 void RSXHUDTrackBegin(br_pixelmap *pm)
 {
@@ -1757,7 +1800,8 @@ void RSXHUDTrackBegin(br_pixelmap *pm)
     p13_owner = NULL;
     if (self && self->dispatch == &devicePixelmapDispatch &&
         self->use_type == BRT_OFFSCREEN && !self->sub_pixelmap &&
-        self->pm_type == BR_PMT_RGB_565 && self->asBack.locked) {
+        self->pm_type == BR_PMT_RGB_565 && self->asBack.locked &&
+        self->pm_height <= sizeof(p17_rows)) {
         p13_owner = self;
         p13_unknown = 1; /* Existing pixels may be anywhere. */
         p13_top = self->pm_height;
@@ -1766,7 +1810,7 @@ void RSXHUDTrackBegin(br_pixelmap *pm)
 }
 void RSXHUDTrackEnd(void) { p13_owner = NULL; }
 void RSXHUDUnknown(void) { if (p13_owner) p13_unknown = 1; }
-void RSXHUDRows(br_pixelmap *pm, int y, int height)
+void RSXHUDRect(br_pixelmap *pm, int x, int y, int width, int height)
 {
     if (!p13_owner || (br_device_pixelmap *)pm != p13_owner) return;
     if (height <= 0) return;
@@ -1775,6 +1819,16 @@ void RSXHUDRows(br_pixelmap *pm, int y, int height)
         p13_unknown = 1;
         return;
     }
+    if (x < 0 || width <= 0 || x > p13_owner->pm_width ||
+        width > p13_owner->pm_width - x) {
+        p13_unknown = 1;
+        return;
+    }
+    for (int j = y; j < y + height; ++j) {
+        if (!p17_rows[j] || x < p18_left[j]) p18_left[j] = x;
+        if (!p17_rows[j] || x + width > p18_right[j]) p18_right[j] = x + width;
+        p17_rows[j] = 1;
+    }
     if (y < p13_top) p13_top = y;
     if (y + height > p13_bottom) p13_bottom = y + height;
 }
@@ -1782,11 +1836,72 @@ static void p13_clean(br_device_pixelmap *self)
 {
     if (self == p13_owner) {
         p13_unknown = 0;
+        memset(p17_rows, 0, self->pm_height);
         p13_top = self->pm_height;
         p13_bottom = 0;
     }
 }
 
+static br_error p31_submit(br_device_pixelmap *self, rsxkit_draw *draw, uint32_t slot) {
+    uint32_t w = self->pm_width, h = self->pm_height;
+    uint32_t slot_offset = slot * self->asBack.rsx_hud_size;
+    /* Bind the game's offscreen colour target. */
+    if (rsxkit_bind(self->asBack.rsx_target,
+                    NULL, (float)w, (float)h) != RSXKIT_OK)
+        return BRE_FAIL;
+
+    rsxkit_brender_mvp(NULL);
+    rsxkit_brender_light(0, 0, 1, 1, 0, 0);
+    rsxkit_normals(0, RSXKIT_MEM_MAIN, 0);
+    rsxkit_indices_disable();
+    rsxkit_vertices_color_aux(0);
+    rsxkit_affine_shade(0);
+
+    rsxkit_vertices(
+        self->asBack.rsx_hud_vb_offset + slot_offset,
+        RSXKIT_MEM_MAIN
+    );
+
+    rsxkit_draw_triangles(draw, 0, 6);
+
+    self->asBack.rsx_hud_fence[slot] = rsxkit_fence();
+    return BRE_OK;
+}
+
+/* Return 1 for a replayed layer, -1 to capture after CopyStripImage,
+ * or 0 to use the original path. Flush earlier CPU writes first. */
+int RSXCockpitBegin(br_pixelmap *pm, const void *image, int x, int y) {
+    br_device_pixelmap *self = (br_device_pixelmap *)pm;
+    if (!self || !image || self->dispatch != &devicePixelmapDispatch ||
+        self->use_type != BRT_OFFSCREEN || self->sub_pixelmap ||
+        self->pm_type != BR_PMT_RGB_565 || !self->asBack.locked ||
+        !self->asBack.lockedPixels || !self->asBack.rsx_target)
+        return 0;
+    if (self->dispatch->_flush(self) != BRE_OK) return 0;
+    if (p31.owner == self && p31.image == image && p31.x == x && p31.y == y &&
+        p31.w == self->pm_width && p31.h == self->pm_height) {
+        return p31_submit(self, &p31.draw, p31.slot) == BRE_OK ? 1 : 0;
+    }
+    RSXCockpitInvalidate();
+    p31.image = image;
+    p31.x = x;
+    p31.y = y;
+    p31.w = self->pm_width;
+    p31.h = self->pm_height;
+    return -1;
+}
+
+void RSXCockpitEnd(br_pixelmap *pm) {
+    br_device_pixelmap *self = (br_device_pixelmap *)pm;
+    p31.capture = self;
+    self->asBack.possiblyDirty = 1;
+    self->dispatch->_flush(self);
+    p31.capture = NULL;
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("O3")))
+#endif
 br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, flush)(
     br_device_pixelmap* self) {
 
@@ -1801,6 +1916,10 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, flush)(
         !self->asBack.lockedPixels ||
         !self->asBack.rsx_target)
         return BRE_FAIL;
+
+    if (self == p13_owner && !p13_unknown &&
+        p13_top >= p13_bottom)
+        return BRE_OK;
 
     uint32_t w = self->pm_width;
     uint32_t h = self->pm_height;
@@ -1819,20 +1938,65 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, flush)(
     typedef uint64_t overlay_word __attribute__((__may_alias__));
     const uint64_t transparent = UINT64_C(0xF81FF81FF81FF81F);
     uint32_t x0 = w, y0 = h, x1 = 0, y1 = 0;
+    /* Record the actual occupied span of every scanned row. The old
+     * conversion expanded the union rectangle, including empty rows and
+     * large transparent gaps between HUD elements. */
+    uint16_t row_left[4096], row_right[4096];
     uint32_t scan_top = 0, scan_bottom = h;
-    if (self == p13_owner && !p13_unknown) {
+    const int tracked = self == p13_owner && !p13_unknown;
+    if (tracked) {
+#ifdef DETHRACE_PS3_DIAGNOSTICS
+        ++p18_tracked;
+#endif
         scan_top = p13_top;
         scan_bottom = p13_bottom;
     }
+    /* P24: prefetch the next row during full scans, including release builds. */
+    const int stream_rows = !tracked && self->pm_row_bytes > 0;
     for (uint32_t y = scan_top; y < scan_bottom; ++y) {
+        /* Known HUD rectangles need no colour scan. A transparent
+         * write is harmless because the fragment shader rejects it. */
+        if (tracked) {
+            if (!p17_rows[y]) {
+                row_left[y] = row_right[y] = 0;
+                continue;
+            }
+            row_left[y] = p18_left[y];
+            row_right[y] = p18_right[y];
+            if (row_left[y] < x0) x0 = row_left[y];
+            if (row_right[y] > x1) x1 = row_right[y];
+            if (y < y0) y0 = y;
+            y1 = y + 1;
+            continue;
+        }
         const uint16_t *row = (const uint16_t *)((const uint8_t *)
             self->asBack.lockedPixels + y * self->pm_row_bytes);
-        uint32_t left = 0, right = w;
+        uint32_t left = 0;
+        uint32_t right = w;
+        const uint16_t *future = NULL;
+        if (stream_rows && y + 1 < scan_bottom)
+            future = (const uint16_t *)((const uint8_t *)row +
+                self->pm_row_bytes);
+        if (!future && !tracked && y + 1 < scan_bottom)
+            __builtin_prefetch(row + self->pm_row_bytes / 2, 0, 0);
         /* Align the first load even for unusual pixelmap strides. */
-        while (left < w && ((uintptr_t)(row + left) & 7u) &&
+        while (left < right && ((uintptr_t)(row + left) & 7u) &&
                row[left] == 0xF81F) ++left;
         if (((uintptr_t)(row + left) & 7u) == 0) {
-            while (w - left >= 32) {
+            while (right - left >= 64) {
+                if (future)
+                    __builtin_prefetch(future + left, 0, 0);
+                else if (right - left > 256)
+                    __builtin_prefetch(row + left + 256, 0, 0);
+                const overlay_word *q = (const overlay_word *)(row + left);
+                uint64_t a = (q[0] ^ transparent) | (q[1] ^ transparent) | (q[2] ^ transparent) | (q[3] ^ transparent);
+                uint64_t b = (q[4] ^ transparent) | (q[5] ^ transparent) | (q[6] ^ transparent) | (q[7] ^ transparent);
+                uint64_t c = (q[8] ^ transparent) | (q[9] ^ transparent) | (q[10] ^ transparent) | (q[11] ^ transparent);
+                uint64_t d = (q[12] ^ transparent) | (q[13] ^ transparent) | (q[14] ^ transparent) | (q[15] ^ transparent);
+                if (a | b | c | d) break;
+                left += 64;
+            }
+            while (right - left >= 32) {
                 const overlay_word *q = (const overlay_word *)(row + left);
                 uint64_t a = (q[0] ^ transparent) | (q[1] ^ transparent) |
                              (q[2] ^ transparent) | (q[3] ^ transparent);
@@ -1841,20 +2005,34 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, flush)(
                 if (a | b) break;
                 left += 32;
             }
-            while (w - left >= 4 &&
+            while (right - left >= 4 &&
                    *(const overlay_word *)(row + left) == transparent)
                 left += 4;
         }
-        while (left < w && row[left] == 0xF81F) ++left;
-        if (left == w) continue;
+        while (left < right && row[left] == 0xF81F) ++left;
+        row_left[y] = (uint16_t)left;
+        row_right[y] = (uint16_t)left;
+        if (left == right) continue;
         while (right > left && ((uintptr_t)(row + right) & 7u) &&
                row[right - 1] == 0xF81F) --right;
         if (((uintptr_t)(row + right) & 7u) == 0) {
+            /* Skip transparent tails in cache-line sized blocks, just
+             * as for the leading span. Never read before left. */
+            while (right - left >= 32) {
+                const overlay_word *q = (const overlay_word *)(row + right - 32);
+                uint64_t a = (q[0] ^ transparent) | (q[1] ^ transparent) |
+                             (q[2] ^ transparent) | (q[3] ^ transparent);
+                uint64_t b = (q[4] ^ transparent) | (q[5] ^ transparent) |
+                             (q[6] ^ transparent) | (q[7] ^ transparent);
+                if (a | b) break;
+                right -= 32;
+            }
             while (right - left >= 4 &&
                    *(const overlay_word *)(row + right - 4) == transparent)
                 right -= 4;
         }
         while (right > left && row[right - 1] == 0xF81F) --right;
+        row_right[y] = (uint16_t)right;
         if (left < x0) x0 = left;
         if (right > x1) x1 = right;
         if (y < y0) y0 = y;
@@ -1872,13 +2050,15 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, flush)(
         return BRE_OK;
     }
 
-    uint32_t pitch = (w * 4u + 63u) & ~63u;
-    uint32_t vb_pos = (pitch * h + 127u) & ~127u;
+    const uint32_t slots = 4;
+    uint32_t slot = 0, slot_offset = 0;
+    uint32_t tw = w, th = h;
+    uint32_t pitch = (tw * 2u + 63u) & ~63u;
+    uint32_t vb_pos = (pitch * th + 127u) & ~127u;
     uint32_t size = (vb_pos + 6 * sizeof(rsxkit_vertex)
                      + 0xFFFFFu) & ~0xFFFFFu;
 
     /* Four independent staging slots in one mapped allocation. */
-    const uint32_t slots = 4;
     if (!self->asBack.rsx_hud_mem) {
         void *mem = memalign(1u << 20, size * slots);
         uint32_t offset = 0;
@@ -1907,8 +2087,9 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, flush)(
             self->asBack.rsx_hud_offset + vb_pos)
         return BRE_FAIL;
 
-    uint32_t slot = self->asBack.rsx_hud_slot;
-    uint32_t slot_offset = slot * self->asBack.rsx_hud_size;
+    slot = self->asBack.rsx_hud_slot;
+    if (p31.owner == self && slot == p31.slot) slot = (slot + 1u) % slots;
+    slot_offset = slot * self->asBack.rsx_hud_size;
 #ifdef DETHRACE_PS3_DIAGNOSTICS
     stamp = p08_us();
 #endif
@@ -1923,31 +2104,25 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, flush)(
 #endif
     uint8_t *mem = (uint8_t *)self->asBack.rsx_hud_mem + slot_offset;
 
-    /* Convert RGB565 to RGBA8888. */
+    /* Preserve native RGB565 through the entire upload. The scissor
+     * bounds all sampling. Copy holes as well to avoid stale ring data. */
+    size_t copy_bytes = (size_t)(x1 - x0) * sizeof(uint16_t);
     for (uint32_t y = y0; y < y1; ++y) {
-        const uint16_t *src = (const uint16_t *)(
-            (const uint8_t *)self->asBack.lockedPixels +
-            y * self->pm_row_bytes);
-
-        uint32_t *dst = (uint32_t *)(mem + y * pitch);
-
-        for (uint32_t x = x0; x < x1; ++x) {
-            uint16_t p = src[x];
-            if (p == 0xF81F) { dst[x] = 0; continue; }
-
-            uint32_t r = (p >> 11) & 31u;
-            uint32_t g = (p >> 5) & 63u;
-            uint32_t b = p & 31u;
-
-            r = (r << 3) | (r >> 2);
-            g = (g << 2) | (g >> 4);
-            b = (b << 3) | (b >> 2);
-
-            uint32_t a = 255u;
-
-            dst[x] = (r << 24) | (g << 16) |
-                     (b << 8) | a;
+        const uint8_t *src = (const uint8_t *)self->asBack.lockedPixels +
+            y * self->pm_row_bytes + x0 * 2u;
+        uint8_t *dst = mem + y * pitch + x0 * 2u;
+        /* Stream the following source row and copy aligned or unaligned
+         * native pixels without looking outside the scissor rectangle. */
+        if (copy_bytes >= 256 && y + 1 < y1 && self->pm_row_bytes > 0) {
+            const uint8_t *next = src + self->pm_row_bytes;
+            for (size_t j = 0; j < copy_bytes; j += 128)
+                __builtin_prefetch(next + j, 0, 0);
         }
+        size_t pos = 0;
+        for (; copy_bytes - pos >= 32; pos += 32)
+            __builtin_memcpy(dst + pos, src + pos, 32);
+        if (pos < copy_bytes)
+            memcpy(dst + pos, src + pos, copy_bytes - pos);
     }
 #ifdef DETHRACE_PS3_DIAGNOSTICS
 
@@ -2000,16 +2175,17 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, flush)(
     draw.tex[0] = (rsxkit_texture){
         .offset = self->asBack.rsx_hud_offset + slot_offset,
         .pitch = pitch,
-        .width = w,
-        .height = h,
+        .width = tw,
+        .height = th,
         .location = RSXKIT_MEM_MAIN,
-        .format = RSXKIT_RGBA8888,
+        .format = RSXKIT_RGB565,
+        .remap = RSXKIT_REMAP_HUD565,
         .wrap_s = RSXKIT_WRAP_CLAMP,
         .wrap_t = RSXKIT_WRAP_CLAMP,
         .filter = RSXKIT_FILTER_NEAREST,
         .xf = {
-            1.0f / w,
-            1.0f / h,
+            1.0f / tw,
+            1.0f / th,
             0.0f,
             0.0f
         }
@@ -2018,26 +2194,12 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, flush)(
     for (int c = 0; c < 4; ++c)
         draw.k[RSXKIT_K_T0][1][c] = 1.0f;
 
-    /* Bind the game's offscreen colour target. */
-    if (rsxkit_bind(self->asBack.rsx_target,
-                    NULL, (float)w, (float)h) != RSXKIT_OK)
-        return BRE_FAIL;
-
-    rsxkit_brender_mvp(NULL);
-    rsxkit_brender_light(0, 0, 1, 1, 0, 0);
-    rsxkit_normals(0, RSXKIT_MEM_MAIN, 0);
-    rsxkit_indices_disable();
-    rsxkit_vertices_color_aux(0);
-    rsxkit_affine_shade(0);
-
-    rsxkit_vertices(
-        self->asBack.rsx_hud_vb_offset + slot_offset,
-        RSXKIT_MEM_MAIN
-    );
-
-    rsxkit_draw_triangles(&draw, 0, 6);
-
-    self->asBack.rsx_hud_fence[slot] = rsxkit_fence();
+    if (p31_submit(self, &draw, slot) != BRE_OK) return BRE_FAIL;
+    if (p31.capture == self) {
+        p31.owner = self;
+        p31.slot = slot;
+        p31.draw = draw;
+    }
     self->asBack.rsx_hud_slot = (slot + 1u) % slots;
 #ifdef DETHRACE_PS3_DIAGNOSTICS
 
@@ -2052,7 +2214,8 @@ br_error BR_CMETHOD_DECL(br_device_pixelmap_gl, flush)(
             (uint8_t *)self->asBack.lockedPixels +
             y * self->pm_row_bytes);
 
-        for (uint32_t x = x0; x < x1; ++x)
+        /* Pixels outside this span were already transparent. */
+        for (uint32_t x = row_left[y]; x < row_right[y]; ++x)
             row[x] = 0xF81F;
     }
 #ifdef DETHRACE_PS3_DIAGNOSTICS

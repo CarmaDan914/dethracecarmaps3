@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: MIT */
+/* Nearest RGB565: the closest non-key colour differs by at least 1/63.
+ * Fixed-function alpha testing rejects keyed fragments. */
+void main(float4 uv : TEXCOORD0, uniform sampler2D tex0 : TEXUNIT0,
+          out float4 color : COLOR)
+{
+    float3 c = tex2D(tex0, uv.xy).rgb;
+    float distanceKey = (1.0 - c.r) + c.g + (1.0 - c.b);
+    color = float4(c, saturate(distanceKey * 128.0));
+}

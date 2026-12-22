@@ -1160,9 +1160,9 @@ int PDGetGorePassword(void) {
 
 // IDA: void __usercall PDDisplayGoreworthiness(int pGory@<EAX>)
 void PDDisplayGoreworthiness(int pGory) {
-    tU32 delay_start;
 
     printf(pGory ? "\nPlaying full version...\n" : "\nPlaying zombie version...\n");
-    delay_start = 2;
-    gHarness_platform.Sleep(delay_start * 1000);
+#ifndef DETHRACE_PLATFORM_PS3
+    gHarness_platform.Sleep(2000);
+#endif
 }

@@ -153,11 +153,11 @@ endif()
 
 target_include_directories(rsxrend PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
-target_include_directories(rsxrend PRIVATE "$ENV{HOME}/rsxkit/include")
+target_include_directories(rsxrend PRIVATE "${CMAKE_SOURCE_DIR}/../rsxkit/include")
 
 target_link_libraries(rsxrend PRIVATE
         BRender::DDI
-        "$ENV{HOME}/rsxkit/build/librsxkit.a"
+        "${CMAKE_SOURCE_DIR}/../rsxkit/build/librsxkit.a"
         )
 target_link_libraries(rsxrend PUBLIC rsxrend-headers)
 
